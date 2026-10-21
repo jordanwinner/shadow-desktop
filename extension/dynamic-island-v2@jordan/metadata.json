@@ -1,0 +1,8 @@
+{
+  "uuid": "dynamic-island-v2@jordan",
+  "name": "Dynamic Island v2",
+  "description": "Ilot dynamique facon iPhone : heure + meteo / paroles anime / ressources au repos, carrousel calendrier-meteo-lecteur-systeme au survol, notifications, alertes, themes et reglages.",
+  "shell-version": ["45", "46", "47"],
+  "settings-schema": "org.gnome.shell.extensions.dynamic-island-v2",
+  "version": 2
+}

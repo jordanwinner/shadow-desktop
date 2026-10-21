@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.dynamic-island-v2" path="/org/gnome/shell/extensions/dynamic-island-v2/">
+    <key name="idle-mode" type="s">
+      <choices>
+        <choice value="weather"/>
+        <choice value="quotes"/>
+        <choice value="stats"/>
+      </choices>
+      <default>'weather'</default>
+      <summary>Contenu de la pastille au repos</summary>
+    </key>
+    <key name="city" type="s">
+      <default>'Cotonou'</default>
+      <summary>Nom de la ville affichee</summary>
+    </key>
+    <key name="latitude" type="d">
+      <default>6.3654</default>
+      <summary>Latitude pour la meteo</summary>
+    </key>
+    <key name="longitude" type="d">
+      <default>2.4183</default>
+      <summary>Longitude pour la meteo</summary>
+    </key>
+    <key name="temp-unit" type="s">
+      <choices>
+        <choice value="c"/>
+        <choice value="f"/>
+      </choices>
+      <default>'c'</default>
+      <summary>Unite de temperature (meteo)</summary>
+    </key>
+    <key name="theme" type="s">
+      <choices>
+        <choice value="oled"/>
+        <choice value="graphite"/>
+        <choice value="midnight"/>
+        <choice value="purple"/>
+        <choice value="fluent"/>
+      </choices>
+      <default>'oled'</default>
+      <summary>Theme de l'ilot</summary>
+    </key>
+    <key name="opacity" type="i">
+      <range min="40" max="100"/>
+      <default>100</default>
+      <summary>Opacite du fond (%)</summary>
+    </key>
+    <key name="scale" type="d">
+      <range min="0.8" max="1.5"/>
+      <default>1.0</default>
+      <summary>Taille de l'ilot</summary>
+    </key>
+    <key name="auto-hide" type="i">
+      <range min="0" max="600"/>
+      <default>0</default>
+      <summary>Masquer la pastille apres N secondes d'inactivite (0 = jamais)</summary>
+    </key>
+    <key name="expand-mode" type="s">
+      <choices>
+        <choice value="hover"/>
+        <choice value="click"/>
+      </choices>
+      <default>'hover'</default>
+      <summary>Deployer la carte au survol ou au clic</summary>
+    </key>
+    <key name="quote-interval" type="i">
+      <range min="3" max="120"/>
+      <default>9</default>
+      <summary>Secondes entre deux paroles anime</summary>
+    </key>
+    <key name="alerts" type="b">
+      <default>true</default>
+      <summary>Alertes surchauffe / batterie faible</summary>
+    </key>
+  </schema>
+</schemalist>

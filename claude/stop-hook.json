@@ -1,0 +1,12 @@
+{
+  "Stop": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "notify-send -a 'Claude Code' -i utilities-terminal -h string:x-canonical-private-synchronous:cc 'Claude Code' '✅ Tâche terminée' 2>/dev/null || true"
+        }
+      ]
+    }
+  ]
+}
