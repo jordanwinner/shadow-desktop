@@ -184,6 +184,29 @@
 /* pastille masquee : fine barre */
 .di-pill.hidden { padding: 0; border: none; }
 
+/* --- carte Controles (volume / luminosite / fonds) --- */
+.di-ctl { spacing: 8px; padding: 4px 8px; }
+.di-ctl-row { spacing: 8px; padding: 2px 2px; }
+.di-ctl-ico { color: rgba(255, 255, 255, 0.85); padding: 4px; }
+.di-ctl-step {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.10);
+    border-radius: 999px;
+    padding: 4px;
+}
+.di-ctl-step:hover { background-color: rgba(122, 162, 247, 0.35); }
+.di-ctl-val { color: #ffffff; font-weight: 800; font-size: 13px; min-width: 60px; }
+.di-ctl-wbtn {
+    color: #e6edf7;
+    background-color: rgba(255, 255, 255, 0.10);
+    border-radius: 10px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}
+.di-ctl-wbtn:hover { background-color: rgba(122, 162, 247, 0.35); }
+.di-ctl-note { color: rgba(255, 255, 255, 0.5); font-size: 11px; font-style: italic; }
+
 /* --- keycast : touches a l'ecran --- */
 .di-keycast { spacing: 8px; padding: 6px; }
 .di-key-chip {

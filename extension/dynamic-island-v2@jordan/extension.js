@@ -16,7 +16,7 @@ const PAD_X = 16;           // padding horizontal de la pastille (x2) + bordure
 const MAX_W = 560;
 const H_IDLE = 30, H_MEDIA = 34, H_NOTIF = 56;
 // taille de la carte deployee (survol) par vue
-const EXP_SIZE = {calendar: [356, 132], weather: [384, 112], media: [404, 150], system: [392, 124]};
+const EXP_SIZE = {calendar: [356, 132], weather: [384, 112], media: [404, 150], system: [392, 124], controls: [412, 182]};
 
 // ressources : [cle, etiquette, couleur]
 const GAUGES = [
@@ -128,6 +128,8 @@ export default class DynamicIslandV2 extends Extension {
         this._lastActive = Date.now();
         this._kcTimers = new Set();
         this._kcProc = null;
+        this._ctl = null;
+        this._ctlSlide = null;
         this._findSensors();
 
         this._buildIsland();
@@ -180,6 +182,7 @@ export default class DynamicIslandV2 extends Extension {
         if (this._panel) { Main.layoutManager.removeChrome(this._panel); this._panel.destroy(); this._panel = null; }
         if (this._island) { Main.layoutManager.removeChrome(this._island); this._island.destroy(); this._island = null; }
         this._settings = null; this._bus = null; this._current = null; this._notifs = []; this._mc = null; this._sc = null;
+        this._ctl = null; this._ctlSlide = null;
     }
 
     // ================= CONSTRUCTION =================
@@ -602,7 +605,7 @@ export default class DynamicIslandV2 extends Extension {
         this._refresh();
     }
 
-    _views() { return this._isMedia ? ['media', 'calendar', 'weather', 'system'] : ['calendar', 'weather', 'system']; }
+    _views() { return this._isMedia ? ['media', 'calendar', 'weather', 'system', 'controls'] : ['calendar', 'weather', 'system', 'controls']; }
 
     _viewName() {
         const v = this._views();
@@ -633,20 +636,25 @@ export default class DynamicIslandV2 extends Extension {
         const key = v === 'calendar' ? `cal|${now.toDateString()}`
             : v === 'weather' ? `wx|${w ? w.stamp : 0}`
             : v === 'system' ? 'sys'
+            : v === 'controls' ? 'ctl'
             : `md|${t.title}|${t.artist}|${t.artUrl}`;
         if (force || key !== this._expKey) {
             this._expKey = key;
             this._card.destroy_all_children();
             this._mc = null;
             this._sc = null;
+            this._ctl = null;
+            this._ctlSlide = null;
             if (v === 'calendar') this._buildCalendar(now);
             else if (v === 'weather') this._buildWeatherCard();
             else if (v === 'system') this._buildSystemCard();
+            else if (v === 'controls') this._buildControlsCard();
             else this._buildMediaCard();
             this._renderDots();
         }
         if (v === 'media') this._updateMediaCard();
         if (v === 'system') this._updateSystemCard();
+        if (v === 'controls') this._ctrlRefresh();
     }
 
     // ================= RESSOURCES =================
@@ -723,6 +731,126 @@ export default class DynamicIslandV2 extends Extension {
         const s = this._stats;
         sc.net.set_text(s.rx != null ? `↓ ${this._fmtRate(s.rx)}   ↑ ${this._fmtRate(s.tx)}` : '');
         sc.upVal.set_text(s.uptime || '--');
+    }
+
+    // ================= CONTROLES (volume / luminosite / fonds) =================
+    _wallDir() {
+        return GLib.build_filenamev([GLib.get_home_dir(), '.local', 'share', 'shadow-desktop', 'wallpapers']);
+    }
+
+    // lance une commande ; si onDone est fourni, capture stdout et le lui passe
+    _sh(argv, onDone) {
+        try {
+            const flags = onDone ? (Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
+                                 : Gio.SubprocessFlags.STDERR_SILENCE;
+            const p = Gio.Subprocess.new(argv, flags);
+            if (onDone) {
+                p.communicate_utf8_async(null, null, (proc, res) => {
+                    let out = '';
+                    try { [, out] = proc.communicate_utf8_finish(res); } catch (_e) {}
+                    try { onDone(out || ''); } catch (_e) {}
+                });
+            }
+        } catch (_e) {}
+    }
+
+    _buildControlsCard() {
+        const col = new St.BoxLayout({style_class: 'di-ctl', vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        col.add_child(new St.Label({text: 'Contrôles', style_class: 'di-sys-title'}));
+
+        // --- volume ---
+        const volRow = new St.BoxLayout({style_class: 'di-ctl-row', y_align: Clutter.ActorAlign.CENTER});
+        const volMute = this._mkBtn('audio-volume-high-symbolic', '',
+            () => this._sh(['wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', 'toggle'], () => this._ctrlRefresh()), 'di-ctl-ico');
+        const volVal = new St.Label({text: '--', style_class: 'di-ctl-val', x_expand: true, x_align: Clutter.ActorAlign.CENTER});
+        volRow.add_child(volMute);
+        volRow.add_child(this._mkBtn('list-remove-symbolic', '',
+            () => this._sh(['wpctl', 'set-volume', '@DEFAULT_AUDIO_SINK@', '5%-'], () => this._ctrlRefresh()), 'di-ctl-step'));
+        volRow.add_child(volVal);
+        volRow.add_child(this._mkBtn('list-add-symbolic', '',
+            () => this._sh(['wpctl', 'set-volume', '-l', '1.0', '@DEFAULT_AUDIO_SINK@', '5%+'], () => this._ctrlRefresh()), 'di-ctl-step'));
+        col.add_child(volRow);
+
+        // --- luminosite ---
+        const brightRow = new St.BoxLayout({style_class: 'di-ctl-row', y_align: Clutter.ActorAlign.CENTER});
+        const brightVal = new St.Label({text: '--', style_class: 'di-ctl-val', x_expand: true, x_align: Clutter.ActorAlign.CENTER});
+        brightRow.add_child(new St.Icon({icon_name: 'display-brightness-symbolic', icon_size: 16, style_class: 'di-ctl-ico'}));
+        brightRow.add_child(this._mkBtn('list-remove-symbolic', '', () => this._brightStep('StepDown'), 'di-ctl-step'));
+        brightRow.add_child(brightVal);
+        brightRow.add_child(this._mkBtn('list-add-symbolic', '', () => this._brightStep('StepUp'), 'di-ctl-step'));
+        col.add_child(brightRow);
+
+        // --- fonds d'ecran ---
+        const wd = this._wallDir();
+        const next = GLib.build_filenamev([wd, 'wallpaper-next.sh']);
+        const dl = GLib.build_filenamev([wd, 'wallpaper-dl.sh']);
+        const ctl = GLib.build_filenamev([wd, 'slideshow-ctl.sh']);
+        const wallRow = new St.BoxLayout({style_class: 'di-ctl-row', y_align: Clutter.ActorAlign.CENTER});
+        wallRow.add_child(new St.Icon({icon_name: 'image-x-generic-symbolic', icon_size: 16, style_class: 'di-ctl-ico'}));
+        this._ctlSlide = null;
+        if (GLib.file_test(next, GLib.FileTest.EXISTS)) {
+            wallRow.add_child(this._mkBtn(null, 'Suivant', () => this._sh(['bash', next, 'all']), 'di-ctl-wbtn'));
+            wallRow.add_child(this._mkBtn(null, '⬇ Fonds', () => {
+                Main.notify('Fonds d\'écran', 'Téléchargement en cours…');
+                this._sh(['bash', dl, 'both', '12'], () => Main.notify('Fonds d\'écran', 'Téléchargement terminé.'));
+            }, 'di-ctl-wbtn'));
+            this._ctlSlide = this._mkBtn(null, '🎞', () => this._slideToggle(ctl), 'di-ctl-wbtn');
+            wallRow.add_child(this._ctlSlide);
+        } else {
+            wallRow.add_child(new St.Label({text: 'scripts de fonds non installés', style_class: 'di-ctl-note', x_expand: true}));
+        }
+        col.add_child(wallRow);
+
+        this._card.add_child(col);
+        this._ctl = {volVal, volMute, brightVal, brightRow};
+    }
+
+    _brightStep(method) {
+        this._sh(['gdbus', 'call', '--session', '--dest', 'org.gnome.SettingsDaemon.Power',
+            '--object-path', '/org/gnome/SettingsDaemon/Power',
+            '--method', `org.gnome.SettingsDaemon.Power.Screen.${method}`], () => this._ctrlRefresh());
+    }
+
+    _slideToggle(ctl) {
+        this._sh(['systemctl', '--user', 'is-active', 'slideshow.timer'], out => {
+            const on = out.trim() === 'active';
+            this._sh(['bash', ctl, on ? 'off' : 'on'], () => {
+                Main.notify('Diaporama', on ? 'Diaporama désactivé.' : 'Diaporama activé.');
+                this._ctrlRefresh();
+            });
+        });
+    }
+
+    _ctrlRefresh() {
+        const c = this._ctl;
+        if (!c) return;
+        this._sh(['wpctl', 'get-volume', '@DEFAULT_AUDIO_SINK@'], out => {
+            if (!this._ctl) return;
+            try {
+                const m = out.match(/Volume:\s*([\d.]+)/);
+                const muted = /MUTED/.test(out);
+                if (m) c.volVal.set_text(muted ? 'coupé' : `${Math.round(parseFloat(m[1]) * 100)} %`);
+                c.volMute.child.icon_name = muted ? 'audio-volume-muted-symbolic' : 'audio-volume-high-symbolic';
+            } catch (_e) {}
+        });
+        this._sh(['gdbus', 'call', '--session', '--dest', 'org.gnome.SettingsDaemon.Power',
+            '--object-path', '/org/gnome/SettingsDaemon/Power',
+            '--method', 'org.freedesktop.DBus.Properties.Get',
+            'org.gnome.SettingsDaemon.Power.Screen', 'Brightness'], out => {
+            if (!this._ctl) return;
+            try {
+                const m = out.match(/(-?\d+)/);
+                const val = m ? parseInt(m[1], 10) : -1;
+                if (val < 0) c.brightRow.hide();
+                else { c.brightRow.show(); c.brightVal.set_text(`${val} %`); }
+            } catch (_e) {}
+        });
+        if (this._ctlSlide) {
+            this._sh(['systemctl', '--user', 'is-active', 'slideshow.timer'], out => {
+                if (!this._ctlSlide) return;
+                try { this._ctlSlide.child.set_text(out.trim() === 'active' ? '⏸ Diapo' : '🎞 Diapo'); } catch (_e) {}
+            });
+        }
     }
 
     _fmtRate(bps) {
