@@ -34,7 +34,8 @@ Options :
   - heure + paroles anime
   - ressources CPU / GPU / RAM / température / batterie
   - **mascotte** : un petit visage à deux yeux qui clignent
-- **Au survol**, un carrousel : calendrier, météo détaillée, lecteur MPRIS (barre de progression cliquable), système (jauges, réseau, temps depuis l'allumage), **Contrôles** (volume, luminosité, fond d'écran), **Minuteur Pomodoro** (concentration + pause, notifié) et **To-do** (cases à cocher, géré par `shadow todo`).
+- **Au survol**, un carrousel : calendrier, météo détaillée, lecteur MPRIS (barre de progression cliquable **+ paroles synchronisées** via lrclib.net), système (jauges, réseau, temps depuis l'allumage), **Contrôles** (volume, luminosité, fond d'écran), **Minuteur Pomodoro**, **To-do** (`shadow todo`) et **Claude Code** (activité de l'agent en direct).
+- **Rappel d'hydratation** optionnel (réglages) : un rappel périodique de boire de l'eau.
 - **Notifications** : elles s'affichent brièvement dans l'îlot, avec un badge et un panneau d'actions.
 - **Alertes** : surchauffe à 95 °C ou plus, batterie à 15 % puis 5 %.
 - **Clic droit** : mode de repos, masquer, épingler, déployer au clic, **afficher les touches à l'écran**, transparence, thème, réglages.
@@ -83,8 +84,10 @@ shadow fetch                  # infos système façon Shadow (fastfetch)
 - `grub/install-grub-theme.sh` : installe le thème **GRUB « Shadow »** (fond assombri + police JetBrains Mono, palette Tokyonight). Sauvegarde `/etc/default/grub` avant, réversible.
 - `grub/set-plymouth.sh [thème]` : choisit le **splash de démarrage** (Plymouth) parmi ceux installés et reconstruit l'initramfs. `--list` pour voir les thèmes.
 
-### `claude/stop-hook.json`
-Ce hook Claude Code envoie une notification quand une tâche se termine, et l'îlot l'affiche. Il est **fusionné** dans `~/.claude/settings.json`, sans écraser le reste du fichier.
+### `claude/` : intégration Claude Code en direct
+`shadow-cc-hook.py` est branché sur les **hooks** de Claude Code (`claude/hooks.json`, fusionné dans `~/.claude/settings.json` sans rien écraser). À chaque évènement (début de prompt, outil lancé, demande de permission, fin de tâche), il écrit un statut compact dans `~/.local/share/shadow-desktop/claude-status.json`.
+
+L'îlot **surveille ce fichier** et affiche, dans la carte **Claude Code** : le projet, l'état (réfléchit / en cours / permission / terminé) avec une pastille colorée qui pulse, l'action courante (ex. `▸ Edit · billing.ts`) et des badges détectés (node, github, docker, python…). Quand Claude **demande une permission**, l'îlot clignote pour te prévenir. Le hook est écrit pour **ne jamais bloquer ni ralentir** Claude Code (il sort toujours en 0).
 
 ### `gnome/settings.ini`
 L'horloge est placée à droite du centre (extension just-perfection), et `system-monitor-next` est désactivé parce qu'il fait doublon avec l'îlot.

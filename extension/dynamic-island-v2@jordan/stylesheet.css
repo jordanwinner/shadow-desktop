@@ -184,6 +184,16 @@
 /* pastille masquee : fine barre */
 .di-pill.hidden { padding: 0; border: none; }
 
+/* --- paroles synchronisées dans la carte média --- */
+.di-m-lyric {
+    color: #bb9af7;
+    font-size: 13px;
+    font-weight: 600;
+    font-style: italic;
+    max-width: 380px;
+    padding: 1px 0 2px 0;
+}
+
 /* --- mode mascotte : yeux qui clignent --- */
 .di-mascot { spacing: 8px; padding: 2px 6px; }
 .di-eye {
@@ -246,6 +256,27 @@
 .di-todo-check.done { color: #9ece6a; }
 .di-todo-text { color: #e6edf7; font-size: 12px; }
 .di-todo-text.done { color: rgba(255, 255, 255, 0.4); }
+
+/* --- carte Claude Code (agent en direct) --- */
+.di-cc { spacing: 6px; padding: 4px 10px; }
+.di-cc-head { spacing: 8px; }
+.di-cc-title { font-weight: 800; color: #ffffff; font-size: 13px; }
+.di-cc-state { spacing: 6px; border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 700; }
+.di-cc-dot { border-radius: 999px; }
+.di-cc-state.cc-run   { background-color: rgba(158, 206, 106, 0.18); color: #9ece6a; }
+.di-cc-state.cc-run .di-cc-dot   { background-color: #9ece6a; box-shadow: 0 0 6px 1px rgba(158, 206, 106, 0.8); }
+.di-cc-state.cc-think { background-color: rgba(122, 162, 247, 0.18); color: #7aa2f7; }
+.di-cc-state.cc-think .di-cc-dot { background-color: #7aa2f7; box-shadow: 0 0 6px 1px rgba(122, 162, 247, 0.8); }
+.di-cc-state.cc-wait  { background-color: rgba(224, 175, 104, 0.22); color: #e0af68; }
+.di-cc-state.cc-wait .di-cc-dot  { background-color: #e0af68; box-shadow: 0 0 6px 1px rgba(224, 175, 104, 0.9); }
+.di-cc-state.cc-done  { background-color: rgba(158, 206, 106, 0.18); color: #9ece6a; }
+.di-cc-state.cc-done .di-cc-dot  { background-color: #9ece6a; }
+.di-cc-state.cc-idle  { background-color: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.5); }
+.di-cc-state.cc-idle .di-cc-dot  { background-color: rgba(255, 255, 255, 0.4); }
+.di-cc-proj { color: rgba(255, 255, 255, 0.6); font-size: 11px; }
+.di-cc-action { color: #e6edf7; font-size: 12px; font-weight: 600; }
+.di-cc-tags { spacing: 6px; }
+.di-cc-tag { font-size: 9px; font-weight: 800; color: #c0caf5; background-color: rgba(122, 162, 247, 0.18); border-radius: 6px; padding: 2px 7px; }
 
 /* --- keycast : touches a l'ecran --- */
 .di-keycast { spacing: 8px; padding: 6px; }

@@ -97,5 +97,14 @@
       <default>[]</default>
       <summary>Tâches à faire (format « 0|texte » ou « 1|texte » si faite)</summary>
     </key>
+    <key name="water-reminder" type="b">
+      <default>false</default>
+      <summary>Rappel périodique de boire de l'eau</summary>
+    </key>
+    <key name="water-interval" type="i">
+      <range min="15" max="240"/>
+      <default>60</default>
+      <summary>Minutes entre deux rappels d'eau</summary>
+    </key>
   </schema>
 </schemalist>

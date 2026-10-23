@@ -77,6 +77,17 @@ export default class DynamicIslandPrefs extends ExtensionPreferences {
         settings.bind('break-minutes', bMin, 'value', 0);
         pomo.add(bMin);
 
+        // ---- Groupe Bien-être ----
+        const well = new Adw.PreferencesGroup({title: 'Bien-être'});
+        page.add(well);
+        const water = new Adw.SwitchRow({title: 'Rappel d\'hydratation', subtitle: 'Un rappel périodique de boire de l\'eau'});
+        settings.bind('water-reminder', water, 'active', 0);
+        well.add(water);
+        const wInt = new Adw.SpinRow({title: 'Intervalle du rappel', subtitle: 'Minutes',
+            adjustment: new Gtk.Adjustment({lower: 15, upper: 240, step_increment: 5, page_increment: 15})});
+        settings.bind('water-interval', wInt, 'value', 0);
+        well.add(wInt);
+
         // ---- Page Meteo ----
         const wpage = new Adw.PreferencesPage({title: 'Météo', icon_name: 'weather-few-clouds-symbolic'});
         window.add(wpage);

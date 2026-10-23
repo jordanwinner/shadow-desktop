@@ -1,0 +1,54 @@
+{
+  "UserPromptSubmit": [
+    {
+      "hooks": [
+        { "type": "command", "command": "python3 \"$HOME/.local/share/shadow-desktop/claude/shadow-cc-hook.py\" UserPromptSubmit" }
+      ]
+    }
+  ],
+  "PreToolUse": [
+    {
+      "matcher": "",
+      "hooks": [
+        { "type": "command", "command": "python3 \"$HOME/.local/share/shadow-desktop/claude/shadow-cc-hook.py\" PreToolUse" }
+      ]
+    }
+  ],
+  "PostToolUse": [
+    {
+      "matcher": "",
+      "hooks": [
+        { "type": "command", "command": "python3 \"$HOME/.local/share/shadow-desktop/claude/shadow-cc-hook.py\" PostToolUse" }
+      ]
+    }
+  ],
+  "Notification": [
+    {
+      "hooks": [
+        { "type": "command", "command": "python3 \"$HOME/.local/share/shadow-desktop/claude/shadow-cc-hook.py\" Notification" }
+      ]
+    }
+  ],
+  "Stop": [
+    {
+      "hooks": [
+        { "type": "command", "command": "python3 \"$HOME/.local/share/shadow-desktop/claude/shadow-cc-hook.py\" Stop" },
+        { "type": "command", "command": "notify-send -a 'Claude Code' -i utilities-terminal -h string:x-canonical-private-synchronous:cc 'Claude Code' '✅ Tâche terminée' 2>/dev/null || true" }
+      ]
+    }
+  ],
+  "SessionStart": [
+    {
+      "hooks": [
+        { "type": "command", "command": "python3 \"$HOME/.local/share/shadow-desktop/claude/shadow-cc-hook.py\" SessionStart" }
+      ]
+    }
+  ],
+  "SessionEnd": [
+    {
+      "hooks": [
+        { "type": "command", "command": "python3 \"$HOME/.local/share/shadow-desktop/claude/shadow-cc-hook.py\" SessionEnd" }
+      ]
+    }
+  ]
+}

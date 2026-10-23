@@ -133,9 +133,11 @@ fi
 
 # ---------------------------------------------------------------- hook Claude Code
 if [ "$DO_CLAUDE" = 1 ]; then
-    say "Alertes IA (hook Claude Code)"
-    mkdir -p "$HOME/.claude"
-    python3 - "$HOME/.claude/settings.json" "$REPO/claude/stop-hook.json" <<'EOF'
+    say "Intégration Claude Code (îlot en direct)"
+    mkdir -p "$HOME/.claude" "$DATA_DIR/claude"
+    cp "$REPO/claude/shadow-cc-hook.py" "$DATA_DIR/claude/shadow-cc-hook.py"
+    chmod +x "$DATA_DIR/claude/shadow-cc-hook.py"
+    python3 - "$HOME/.claude/settings.json" "$REPO/claude/hooks.json" <<'EOF'
 import json, os, shutil, sys, time
 path, hook_path = sys.argv[1], sys.argv[2]
 hook = json.load(open(hook_path))
@@ -151,7 +153,8 @@ for event, entries in hook.items():
             cur.append(e)
 json.dump(data, open(path, 'w'), indent=2, ensure_ascii=False)
 EOF
-    ok "hook Stop fusionné dans ~/.claude/settings.json (sauvegarde .bak créée)"
+    ok "hooks fusionnés dans ~/.claude/settings.json (sauvegarde .bak créée)"
+    ok "l'îlot affichera l'activité Claude Code en direct (carte « Claude Code »)"
 fi
 
 # ---------------------------------------------------------------- fonds d'ecran

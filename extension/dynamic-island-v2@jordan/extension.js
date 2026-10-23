@@ -16,7 +16,7 @@ const PAD_X = 16;           // padding horizontal de la pastille (x2) + bordure
 const MAX_W = 560;
 const H_IDLE = 30, H_MEDIA = 34, H_NOTIF = 56;
 // taille de la carte deployee (survol) par vue
-const EXP_SIZE = {calendar: [356, 132], weather: [384, 112], media: [404, 150], system: [392, 124], controls: [412, 182], focus: [360, 150], todo: [384, 176]};
+const EXP_SIZE = {calendar: [356, 132], weather: [384, 112], media: [404, 150], system: [392, 124], controls: [412, 182], focus: [360, 150], todo: [384, 176], claude: [404, 158]};
 
 // ressources : [cle, etiquette, couleur]
 const GAUGES = [
@@ -133,6 +133,9 @@ export default class DynamicIslandV2 extends Extension {
         this._fc = null;
         this._pomoId = 0;
         this._pomo = {mode: 'focus', remaining: 25 * 60, running: false};
+        this._cc = null;
+        this._lyrics = null;
+        this._lyricsFor = null;
         this._findSensors();
 
         this._buildIsland();
@@ -144,6 +147,10 @@ export default class DynamicIslandV2 extends Extension {
         Main.layoutManager.addChrome(this._panel, {affectsStruts: false, trackFullscreen: true});
 
         this._connectNotifs();
+        this._ccPath = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'share', 'shadow-desktop', 'claude-status.json']);
+        this._ccSetupMonitor();
+        this._onClaudeStatus();
+        this._startWater();
         this._applyLook();
         this._settingsId = this._settings.connect('changed', (_s, key) => {
             if (['theme', 'opacity', 'scale'].includes(key)) this._applyLook();
@@ -151,6 +158,7 @@ export default class DynamicIslandV2 extends Extension {
             if (key === 'quote-interval') this._startQuoteTimer();
             if (key === 'auto-hide' || key === 'expand-mode') this._wake();
             if (key === 'keycast') this._keycastApply();
+            if (key === 'water-reminder' || key === 'water-interval') this._startWater();
             this._refresh(true);
         });
         this._monId = Main.layoutManager.connect('monitors-changed', () => { this._reposition(); this._positionPanel(); this._keycastPosition(); });
@@ -168,7 +176,8 @@ export default class DynamicIslandV2 extends Extension {
 
     disable() {
         this._keycastStop();
-        for (const id of ['_tickId', '_eqId', '_quoteId', '_flashId', '_weatherId', '_hoverId', '_statsId', '_pomoId']) {
+        this._ccCleanup();
+        for (const id of ['_tickId', '_eqId', '_quoteId', '_flashId', '_weatherId', '_hoverId', '_statsId', '_pomoId', '_waterId']) {
             if (this[id]) { GLib.source_remove(this[id]); this[id] = 0; }
         }
         if (this._cancel) { this._cancel.cancel(); this._cancel = null; }
@@ -392,6 +401,16 @@ export default class DynamicIslandV2 extends Extension {
         this._quoteId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, s, () => { this._nextQuote(); return GLib.SOURCE_CONTINUE; });
     }
 
+    _startWater() {
+        if (this._waterId) { GLib.source_remove(this._waterId); this._waterId = 0; }
+        if (!this._settings.get_boolean('water-reminder')) return;
+        const mins = Math.max(15, this._settings.get_int('water-interval'));
+        this._waterId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, mins * 60, () => {
+            this._flash({app: '💧 Hydratation', title: 'Pense à boire un verre d\'eau', iconName: 'emblem-shared-symbolic'});
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
     // ================= KEYCAST (touches à l'écran) =================
     // Relance le daemon Python (lecture /dev/input) et affiche chaque ligne reçue
     // comme une pastille au bas de l'écran, qui s'estompe après un délai.
@@ -567,7 +586,11 @@ export default class DynamicIslandV2 extends Extension {
     _fit() {
         if (!this._island) return;
         let w, h;
-        if (this._state === 'exp') [w, h] = EXP_SIZE[this._viewName()];
+        if (this._state === 'exp') {
+            [w, h] = EXP_SIZE[this._viewName()];
+            // la carte média s'agrandit quand des paroles synchronisées sont dispo
+            if (this._viewName() === 'media' && this._lyrics && this._lyrics.lines && this._lyrics.lines.length) h += 34;
+        }
         else if (this._state === 'notif') [w, h] = [420, H_NOTIF];
         else if (this._state === 'media') [w, h] = [230, H_MEDIA];
         else if (this._state === 'hidden') [w, h] = [W_HIDDEN, H_HIDDEN];
@@ -622,7 +645,7 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     _views() {
-        const base = ['calendar', 'weather', 'system', 'controls', 'focus', 'todo'];
+        const base = ['calendar', 'weather', 'system', 'controls', 'focus', 'todo', 'claude'];
         return this._isMedia ? ['media', ...base] : base;
     }
 
@@ -658,6 +681,7 @@ export default class DynamicIslandV2 extends Extension {
             : v === 'controls' ? 'ctl'
             : v === 'focus' ? 'focus'
             : v === 'todo' ? `todo|${this._settings.get_strv('todos').join('¦')}`
+            : v === 'claude' ? `cc|${this._cc ? this._cc.ts + this._cc.state : 'x'}`
             : `md|${t.title}|${t.artist}|${t.artUrl}`;
         if (force || key !== this._expKey) {
             this._expKey = key;
@@ -673,6 +697,7 @@ export default class DynamicIslandV2 extends Extension {
             else if (v === 'controls') this._buildControlsCard();
             else if (v === 'focus') this._buildFocusCard();
             else if (v === 'todo') this._buildTodoCard();
+            else if (v === 'claude') this._buildClaudeCard();
             else this._buildMediaCard();
             this._renderDots();
         }
@@ -997,6 +1022,78 @@ export default class DynamicIslandV2 extends Extension {
         this._card.add_child(col);
     }
 
+    // ================= CLAUDE CODE (agent en direct) =================
+    // Un hook Claude Code écrit l'activité dans claude-status.json ; on la surveille.
+    _ccSetupMonitor() {
+        try {
+            const f = Gio.File.new_for_path(this._ccPath);
+            this._ccMon = f.monitor_file(Gio.FileMonitorFlags.NONE, null);
+            this._ccMonId = this._ccMon.connect('changed', () => {
+                if (this._ccDebounce) GLib.source_remove(this._ccDebounce);
+                this._ccDebounce = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120, () => {
+                    this._ccDebounce = 0; this._onClaudeStatus(); return GLib.SOURCE_REMOVE;
+                });
+            });
+        } catch (_e) {}
+    }
+
+    _onClaudeStatus() {
+        const raw = this._read(this._ccPath);
+        if (!raw) return;
+        let d;
+        try { d = JSON.parse(raw); } catch (_e) { return; }
+        const prev = this._cc;
+        this._cc = d;
+        if (d.state === 'waiting' && (!prev || prev.state !== 'waiting'))
+            this._flash({app: '🤖 Claude Code', title: d.msg || 'En attente de ta permission', iconName: 'dialog-question-symbolic'});
+        if (this._state === 'exp' && this._viewName() === 'claude') { this._expKey = null; this._refresh(true); }
+    }
+
+    _ccCleanup() {
+        if (this._ccDebounce) { GLib.source_remove(this._ccDebounce); this._ccDebounce = 0; }
+        if (this._ccMon) { try { this._ccMon.disconnect(this._ccMonId); this._ccMon.cancel(); } catch (_e) {} this._ccMon = null; }
+    }
+
+    _ccPulse(dot) {
+        if (!dot || !dot.get_parent()) return;
+        dot.ease({opacity: 80, duration: 650, mode: Clutter.AnimationMode.EASE_IN_OUT_SINE,
+            onComplete: () => { try { if (dot.get_parent()) dot.ease({opacity: 255, duration: 650, mode: Clutter.AnimationMode.EASE_IN_OUT_SINE, onComplete: () => this._ccPulse(dot)}); } catch (_e) {} }});
+    }
+
+    _buildClaudeCard() {
+        const d = this._cc || {state: 'idle'};
+        const col = new St.BoxLayout({style_class: 'di-cc', vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        const head = new St.BoxLayout({style_class: 'di-cc-head'});
+        head.add_child(new St.Label({text: '🤖 Claude Code', style_class: 'di-cc-title', x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
+        const stMap = {
+            thinking: ['réfléchit', 'cc-think'], running: ['en cours', 'cc-run'],
+            waiting: ['permission', 'cc-wait'], done: ['terminé', 'cc-done'],
+            idle: ['en veille', 'cc-idle'], ended: ['fermé', 'cc-idle'],
+        };
+        const [stLabel, stCls] = stMap[d.state] || ['…', 'cc-idle'];
+        const badge = new St.BoxLayout({style_class: `di-cc-state ${stCls}`, y_align: Clutter.ActorAlign.CENTER});
+        const dot = new St.Widget({style_class: 'di-cc-dot', y_align: Clutter.ActorAlign.CENTER});
+        dot.set_size(8, 8);
+        badge.add_child(dot);
+        badge.add_child(new St.Label({text: stLabel, y_align: Clutter.ActorAlign.CENTER}));
+        head.add_child(badge);
+        col.add_child(head);
+        col.add_child(new St.Label({text: d.project ? `Projet · ${d.project}` : 'Aucune session active', style_class: 'di-cc-proj'}));
+        let action = '';
+        if (d.state === 'running' && d.tool) action = `▸ ${d.tool}${d.detail ? ' · ' + d.detail : ''}`;
+        else if (d.state === 'thinking' && d.prompt) action = `« ${this._clip(d.prompt, 38)} »`;
+        else if (d.state === 'waiting') action = `⏳ ${this._clip(d.msg || 'en attente', 38)}`;
+        else if (d.state === 'done') action = '✓ tâche terminée';
+        if (action) col.add_child(new St.Label({text: action, style_class: 'di-cc-action'}));
+        if (Array.isArray(d.tags) && d.tags.length) {
+            const row = new St.BoxLayout({style_class: 'di-cc-tags'});
+            for (const t of d.tags) row.add_child(new St.Label({text: t, style_class: 'di-cc-tag'}));
+            col.add_child(row);
+        }
+        this._card.add_child(col);
+        if (['running', 'thinking', 'waiting'].includes(d.state)) this._ccPulse(dot);
+    }
+
     _fmtRate(bps) {
         if (bps >= 1048576) return `${(bps / 1048576).toFixed(1)} Mo/s`;
         if (bps >= 1024) return `${Math.round(bps / 1024)} Ko/s`;
@@ -1213,6 +1310,12 @@ export default class DynamicIslandV2 extends Extension {
         top.add_child(eq);
         col.add_child(top);
 
+        const lyric = new St.Label({style_class: 'di-m-lyric', x_align: Clutter.ActorAlign.CENTER});
+        lyric.clutter_text.line_wrap = true;
+        lyric.clutter_text.ellipsize = 0;
+        lyric.hide();
+        col.add_child(lyric);
+
         const prog = new St.BoxLayout({style_class: 'di-prog-row'});
         const elapsed = new St.Label({style_class: 'di-time', y_align: Clutter.ActorAlign.CENTER});
         const track = new St.Widget({style_class: 'di-prog', reactive: true, y_align: Clutter.ActorAlign.CENTER});
@@ -1241,7 +1344,7 @@ export default class DynamicIslandV2 extends Extension {
         col.add_child(ctr);
 
         this._card.add_child(col);
-        this._mc = {bars, elapsed, remain, fill, pp};
+        this._mc = {bars, elapsed, remain, fill, pp, lyric};
     }
 
     _updateMediaCard() {
@@ -1251,6 +1354,11 @@ export default class DynamicIslandV2 extends Extension {
         try { mc.pp.child.icon_name = t.playing ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic'; } catch (_e) {}
         const len = t.length || 0;
         const pos = this._current ? Number(this._get(this._current, 'Position') || 0) : 0;
+        if (mc.lyric) {
+            const has = this._lyrics && this._lyrics.lines && this._lyrics.lines.length;
+            mc.lyric.visible = !!has;
+            if (has) { const cur = this._currentLyric(pos / 1e6); mc.lyric.set_text(cur || '♪'); }
+        }
         if (len > 0) {
             const frac = Math.max(0, Math.min(1, pos / len));
             mc.fill.set_width(Math.round(frac * PROG_W));
@@ -1358,6 +1466,54 @@ export default class DynamicIslandV2 extends Extension {
                 } catch (_e) {}
             });
         } catch (_e) {}
+    }
+
+    // ================= PAROLES SYNCHRONISÉES (lrclib.net) =================
+    _fetchLyrics(title, artist, durSec) {
+        if (!this._soup || !title) return;
+        const q = s => encodeURIComponent(s || '');
+        let url = `https://lrclib.net/api/get?track_name=${q(title)}&artist_name=${q(artist)}`;
+        if (durSec > 0) url += `&duration=${durSec}`;
+        const key = `${title}|${artist}`;
+        try {
+            const msg = Soup.Message.new('GET', url);
+            msg.get_request_headers().append('User-Agent', 'shadow-desktop dynamic-island (github.com/jordanwinner/shadow-desktop)');
+            this._soup.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, this._cancel, (s, res) => {
+                try {
+                    const bytes = s.send_and_read_finish(res);
+                    if (msg.get_status() !== 200) return;
+                    if (key !== this._lyricsFor) return;        // la piste a changé entre-temps
+                    const data = JSON.parse(new TextDecoder().decode(bytes.get_data()));
+                    this._lyrics = {key, lines: this._parseLrc(data.syncedLyrics)};
+                    if (this._state === 'exp' && this._viewName() === 'media') this._updateMediaCard();
+                } catch (_e) {}
+            });
+        } catch (_e) {}
+    }
+
+    _parseLrc(lrc) {
+        if (!lrc) return [];
+        const out = [];
+        for (const raw of lrc.split('\n')) {
+            const m = raw.match(/^((?:\[\d+:\d+(?:\.\d+)?\])+)(.*)$/);
+            if (!m) continue;
+            const text = m[2].trim();
+            const stamps = m[1].match(/\[(\d+):(\d+(?:\.\d+)?)\]/g) || [];
+            for (const st of stamps) {
+                const mm = st.match(/\[(\d+):(\d+(?:\.\d+)?)\]/);
+                if (mm) out.push({t: parseInt(mm[1], 10) * 60 + parseFloat(mm[2]), line: text});
+            }
+        }
+        out.sort((a, b) => a.t - b.t);
+        return out;
+    }
+
+    _currentLyric(posSec) {
+        const L = this._lyrics && this._lyrics.lines;
+        if (!L || !L.length) return null;
+        let cur = '';
+        for (const e of L) { if (e.t <= posSec + 0.25) cur = e.line; else break; }
+        return cur;
     }
 
     // ================= NOTIFICATIONS =================
@@ -1566,6 +1722,12 @@ export default class DynamicIslandV2 extends Extension {
                 title: meta['xesam:title'], artist: artist || '', artUrl: meta['mpris:artUrl'], playing,
                 length: Number(meta['mpris:length'] || 0), trackId: meta['mpris:trackid'] || null,
             };
+            const lkey = `${this._track.title}|${this._track.artist}`;
+            if (lkey !== this._lyricsFor) {
+                this._lyricsFor = lkey;
+                this._lyrics = null;
+                this._fetchLyrics(this._track.title, this._track.artist, Math.round(this._track.length / 1e6));
+            }
             if (playing) this._wake();
         }
         this._checkIdleHide();
