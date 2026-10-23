@@ -1311,8 +1311,7 @@ export default class DynamicIslandV2 extends Extension {
         col.add_child(top);
 
         const lyric = new St.Label({style_class: 'di-m-lyric', x_align: Clutter.ActorAlign.CENTER});
-        lyric.clutter_text.line_wrap = true;
-        lyric.clutter_text.ellipsize = 0;
+        try { lyric.clutter_text.line_wrap = true; lyric.clutter_text.ellipsize = 0; } catch (_e) {}
         lyric.hide();
         col.add_child(lyric);
 
