@@ -164,26 +164,44 @@ def main():
     log(f"▸ Écoute du son système ({mon})")
     log(f"▸ {args.src} → {args.tgt} · mode {args.mode} · Ctrl+C pour arrêter\n")
 
-    need = int(rate * args.window) * 2   # octets (s16 = 2o/échantillon)
-    buf = bytearray()
+    # Segmentation par les silences : on transcrit un énoncé COMPLET dès qu'une
+    # pause est détectée (plutôt que de couper toutes les N secondes au milieu des
+    # mots). Une borne max garde la latence raisonnable si ça parle sans arrêt.
+    lang = None if args.src == "auto" else args.src
+    MIN_SEG = int(rate * 1.8)                 # au moins ~1.8 s avant de transcrire
+    MAX_SEG = int(rate * max(5.0, args.window))  # borne de latence
+    SIL_WIN = int(rate * 0.6)                 # fenêtre d'analyse du silence
+    sil_thresh = 0.010                        # seuil RMS (auto-ajusté au bruit de fond)
+    noise = 0.004
+    buf = np.zeros(0, np.float32)
+    prev = ""
     try:
         while True:
             data = rec.stdout.read(4096)
             if not data:
                 break
-            buf += data
-            if len(buf) < need:
+            buf = np.concatenate([buf, np.frombuffer(data, np.int16).astype(np.float32) / 32768.0])
+            if len(buf) < MIN_SEG:
                 continue
-            window = bytes(buf[:need])
-            del buf[:need]
-            audio = np.frombuffer(window, np.int16).astype(np.float32) / 32768.0
-            lang = None if args.src == "auto" else args.src
-            segs, _ = model.transcribe(audio, language=lang, vad_filter=True,
+            tail = buf[-SIL_WIN:]
+            rms = float(np.sqrt(np.mean(tail * tail)))
+            # suit le niveau de fond pour s'adapter (musique douce, ambiance…)
+            noise = 0.98 * noise + 0.02 * rms
+            is_pause = rms < max(sil_thresh, noise * 1.6)
+            if not (is_pause or len(buf) >= MAX_SEG):
+                continue
+            seg = buf
+            buf = np.zeros(0, np.float32)
+            if float(np.sqrt(np.mean(seg * seg))) < 0.006:   # quasi silence → rien à dire
+                continue
+            segs, _ = model.transcribe(seg, language=lang, vad_filter=True,
                                        beam_size=1, no_speech_threshold=0.5)
-            text = " ".join(s.text for s in segs).strip()
-            text = re.sub(r"\s+", " ", text)
+            text = re.sub(r"\s+", " ", " ".join(s.text for s in segs).strip())
             if not text or len(text) < 2:
                 continue
+            if text == prev or (prev and (text in prev or prev.endswith(text))):
+                continue
+            prev = text
             tr = translate(text, args.src, args.tgt)
             write_subtitle(text, tr, args.src, args.tgt)
             print(f"\033[90m{args.src}:\033[0m {text}")
