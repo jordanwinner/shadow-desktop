@@ -194,5 +194,18 @@ if [ "$DO_THEME" = 1 ]; then
     warn "revenir en arrière      :  $DATA_DIR/theme/shadow-theme.sh revert"
 fi
 
+# ---------------------------------------------------------------- commande shadow
+say "Commande shadow"
+mkdir -p "$HOME/.local/bin" "$DATA_DIR/fastfetch"
+cp "$REPO/bin/shadow" "$HOME/.local/bin/shadow"
+chmod +x "$HOME/.local/bin/shadow"
+cp "$REPO/fastfetch/shadow.jsonc" "$DATA_DIR/fastfetch/shadow.jsonc"
+ok "commande 'shadow' installée — tape : shadow --help"
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) : ;;
+    *) warn "ajoute ~/.local/bin à ton PATH pour utiliser 'shadow'" ;;
+esac
+warn "raccourcis clavier (optionnel) :  shadow keys install"
+
 echo
 say "Terminé. Déconnecte-toi puis reconnecte-toi (Wayland) pour charger l'îlot."
