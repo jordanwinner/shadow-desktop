@@ -66,17 +66,31 @@ def translate(text, src, tgt):
 
 class Dubber:
     def __init__(self, tgt):
+        import glob
         self.tgt = tgt
         self.voice = PIPER_VOICE.get(tgt)
-        self.ok = bool(self.voice) and shutil.which("piper") is not None
+        self.model = None
+        if self.voice:
+            dirs = [os.path.expanduser("~/.local/share/piper"),
+                    os.path.expanduser("~/.local/share/piper-voices"),
+                    os.path.expanduser("~/.cache/piper"),
+                    os.path.expanduser("~/.local/share/shadow-desktop/dub/voices"),
+                    os.path.expanduser("~")]
+            for d in dirs:
+                hits = glob.glob(os.path.join(d, "**", self.voice + ".onnx"), recursive=True)
+                if hits:
+                    self.model = hits[0]
+                    break
+        self.piper = shutil.which("piper") or os.path.expanduser("~/.local/bin/piper")
         self.player = shutil.which("pw-play") or shutil.which("paplay") or shutil.which("aplay")
+        self.ok = bool(self.model) and os.path.exists(self.piper) and bool(self.player)
 
     def say(self, text):
-        if not self.ok or not text or not self.player:
+        if not self.ok or not text:
             return
         try:
             wav = "/tmp/shadow-dub-tts.wav"
-            p = subprocess.run(["piper", "-m", self.voice, "-f", wav],
+            p = subprocess.run([self.piper, "-m", self.model, "-f", wav],
                                input=text, text=True, capture_output=True, timeout=30)
             if p.returncode == 0 and os.path.exists(wav):
                 subprocess.run([self.player, wav], capture_output=True, timeout=30)
