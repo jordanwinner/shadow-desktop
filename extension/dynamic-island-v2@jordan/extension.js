@@ -126,6 +126,8 @@ export default class DynamicIslandV2 extends Extension {
         this._hidden = false;
         this._pinned = false;
         this._lastActive = Date.now();
+        this._kcTimers = new Set();
+        this._kcProc = null;
         this._findSensors();
 
         this._buildIsland();
@@ -143,9 +145,10 @@ export default class DynamicIslandV2 extends Extension {
             if (['latitude', 'longitude', 'city', 'temp-unit'].includes(key)) this._fetchWeather();
             if (key === 'quote-interval') this._startQuoteTimer();
             if (key === 'auto-hide' || key === 'expand-mode') this._wake();
+            if (key === 'keycast') this._keycastApply();
             this._refresh(true);
         });
-        this._monId = Main.layoutManager.connect('monitors-changed', () => { this._reposition(); this._positionPanel(); });
+        this._monId = Main.layoutManager.connect('monitors-changed', () => { this._reposition(); this._positionPanel(); this._keycastPosition(); });
 
         this._fetchWeather();
         this._tick();
@@ -155,9 +158,11 @@ export default class DynamicIslandV2 extends Extension {
         this._startQuoteTimer();
         this._sample();
         this._statsId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, STATS_EVERY_MS, () => { this._sample(); return GLib.SOURCE_CONTINUE; });
+        this._keycastApply();
     }
 
     disable() {
+        this._keycastStop();
         for (const id of ['_tickId', '_eqId', '_quoteId', '_flashId', '_weatherId', '_hoverId', '_statsId']) {
             if (this[id]) { GLib.source_remove(this[id]); this[id] = 0; }
         }
@@ -304,6 +309,9 @@ export default class DynamicIslandV2 extends Extension {
         this._miClick = new PopupMenu.PopupSwitchMenuItem('👆  Déployer au clic (pas au survol)', false);
         this._miClick.connect('toggled', (_i, on) => this._settings.set_string('expand-mode', on ? 'click' : 'hover'));
         this._menu.addMenuItem(this._miClick);
+        this._miKeycast = new PopupMenu.PopupSwitchMenuItem('⌨️  Afficher les touches à l\'écran', false);
+        this._miKeycast.connect('toggled', (_i, on) => this._settings.set_boolean('keycast', on));
+        this._menu.addMenuItem(this._miKeycast);
         const notifs = new PopupMenu.PopupMenuItem('🔔  Notifications');
         notifs.connect('activate', () => this._togglePanel());
         this._menu.addMenuItem(notifs);
@@ -354,6 +362,7 @@ export default class DynamicIslandV2 extends Extension {
         for (const [it, id] of this._themeItems) it.setOrnament(dot(id === th));
         this._miPin.setToggleState(this._pinned);
         this._miClick.setToggleState(this._clickMode());
+        this._miKeycast.setToggleState(this._settings.get_boolean('keycast'));
     }
 
     _clickMode() { return this._settings.get_string('expand-mode') === 'click'; }
@@ -362,6 +371,124 @@ export default class DynamicIslandV2 extends Extension {
         if (this._quoteId) GLib.source_remove(this._quoteId);
         const s = this._settings.get_int('quote-interval') || QUOTE_EVERY_S;
         this._quoteId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, s, () => { this._nextQuote(); return GLib.SOURCE_CONTINUE; });
+    }
+
+    // ================= KEYCAST (touches à l'écran) =================
+    // Relance le daemon Python (lecture /dev/input) et affiche chaque ligne reçue
+    // comme une pastille au bas de l'écran, qui s'estompe après un délai.
+    _keycastPath() {
+        const home = GLib.get_home_dir();
+        const cands = [
+            GLib.build_filenamev([home, '.local', 'share', 'shadow-desktop', 'keycast', 'keycast-daemon.py']),
+            GLib.build_filenamev([this.path, 'keycast-daemon.py']),
+        ];
+        for (const p of cands) if (GLib.file_test(p, GLib.FileTest.EXISTS)) return p;
+        return null;
+    }
+
+    _keycastApply() {
+        if (this._settings.get_boolean('keycast')) this._keycastStart();
+        else this._keycastStop();
+    }
+
+    _keycastBuild() {
+        if (this._kcRow) return;
+        this._kcRow = new St.Widget({layout_manager: new Clutter.BinLayout(), reactive: false});
+        this._kcChips = new St.BoxLayout({
+            style_class: 'di-keycast',
+            x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.END,
+        });
+        this._kcRow.add_child(this._kcChips);
+        Main.layoutManager.addChrome(this._kcRow, {affectsStruts: false, trackFullscreen: true});
+        this._keycastPosition();
+    }
+
+    _keycastPosition() {
+        if (!this._kcRow) return;
+        const m = Main.layoutManager.primaryMonitor;
+        if (!m) return;
+        this._kcRow.set_size(m.width, 120);
+        this._kcRow.set_position(m.x, m.y + m.height - 170);
+    }
+
+    _keycastStart() {
+        this._kcWant = true;
+        if (this._kcProc) return;
+        const path = this._keycastPath();
+        if (!path) {
+            Main.notify('Dynamic Island', "keycast : daemon introuvable (keycast-daemon.py)");
+            this._settings.set_boolean('keycast', false);
+            return;
+        }
+        this._keycastBuild();
+        try {
+            this._kcProc = Gio.Subprocess.new(['python3', '-u', path],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+        } catch (_e) {
+            Main.notify('Dynamic Island', "keycast : lancement impossible");
+            this._settings.set_boolean('keycast', false);
+            return;
+        }
+        const proc = this._kcProc;
+        this._kcCancel = new Gio.Cancellable();
+        this._kcStream = new Gio.DataInputStream({base_stream: proc.get_stdout_pipe()});
+        this._keycastRead();
+        proc.wait_async(null, () => {
+            if (this._kcProc !== proc) return;      // déjà remplacé/arrêté
+            this._kcProc = null;
+            if (this._kcWant) {                     // mort inattendue : on relance
+                const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1500, () => {
+                    this._kcTimers.delete(id);
+                    if (this._kcWant) this._keycastStart();
+                    return GLib.SOURCE_REMOVE;
+                });
+                this._kcTimers.add(id);
+            }
+        });
+    }
+
+    _keycastRead() {
+        if (!this._kcStream) return;
+        this._kcStream.read_line_async(GLib.PRIORITY_DEFAULT, this._kcCancel, (stream, res) => {
+            let line = null;
+            try { [line] = stream.read_line_finish_utf8(res); }
+            catch (_e) { return; }                  // annulé / erreur : on arrête la boucle
+            if (line === null) return;              // fin de flux
+            line = line.trim();
+            if (line.length) this._keycastShow(line);
+            this._keycastRead();
+        });
+    }
+
+    _keycastShow(text) {
+        if (!this._kcChips) return;
+        const chip = new St.Label({style_class: 'di-key-chip', text});
+        chip.opacity = 0;
+        this._kcChips.add_child(chip);
+        const kids = this._kcChips.get_children();
+        if (kids.length > 7) kids[0].destroy();
+        chip.ease({opacity: 255, duration: 120, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        const ttl = this._settings.get_int('keycast-timeout');
+        const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ttl, () => {
+            this._kcTimers.delete(id);
+            try {                                   // la pastille a pu être détruite entre-temps
+                if (chip.get_parent()) {
+                    chip.ease({opacity: 0, duration: 250, mode: Clutter.AnimationMode.EASE_IN_QUAD,
+                        onComplete: () => { try { chip.destroy(); } catch (_e) {} }});
+                }
+            } catch (_e) {}
+            return GLib.SOURCE_REMOVE;
+        });
+        this._kcTimers.add(id);
+    }
+
+    _keycastStop() {
+        this._kcWant = false;
+        if (this._kcCancel) { this._kcCancel.cancel(); this._kcCancel = null; }
+        if (this._kcProc) { try { this._kcProc.force_exit(); } catch (_e) {} this._kcProc = null; }
+        this._kcStream = null;
+        if (this._kcTimers) { for (const id of this._kcTimers) GLib.source_remove(id); this._kcTimers.clear(); }
+        if (this._kcRow) { Main.layoutManager.removeChrome(this._kcRow); this._kcRow.destroy(); this._kcRow = null; this._kcChips = null; }
     }
 
     // ================= APPARENCE =================

@@ -1,22 +1,28 @@
 #!/usr/bin/env bash
-# shadow-desktop — installe le Dynamic Island v2, le HUD Conky et les reglages associes.
+# shadow-desktop — installe le Dynamic Island v2, le HUD Conky, les fonds d'écran,
+# l'afficheur de touches, le thème Shadow et les reglages associes.
 # Usage : ./install.sh [--no-deps] [--no-conky] [--no-claude] [--no-gnome]
+#                      [--no-wallpapers] [--no-keycast] [--no-theme]
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UUID="dynamic-island-v2@jordan"
 EXT_DIR="$HOME/.local/share/gnome-shell/extensions/$UUID"
 CONKY_DIR="$HOME/.config/conky"
+DATA_DIR="$HOME/.local/share/shadow-desktop"
 NERD_FONT_URL="https://github.com/ryanoasis/nerd-fonts/releases/download/v3.2.1/JetBrainsMono.tar.xz"
 
-DO_DEPS=1 DO_CONKY=1 DO_CLAUDE=1 DO_GNOME=1
+DO_DEPS=1 DO_CONKY=1 DO_CLAUDE=1 DO_GNOME=1 DO_WALL=1 DO_KEYCAST=1 DO_THEME=1
 for arg in "$@"; do
     case "$arg" in
         --no-deps) DO_DEPS=0 ;;
         --no-conky) DO_CONKY=0 ;;
         --no-claude) DO_CLAUDE=0 ;;
         --no-gnome) DO_GNOME=0 ;;
-        -h|--help) sed -n '2,3p' "$0"; exit 0 ;;
+        --no-wallpapers) DO_WALL=0 ;;
+        --no-keycast) DO_KEYCAST=0 ;;
+        --no-theme) DO_THEME=0 ;;
+        -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
         *) echo "Option inconnue : $arg" >&2; exit 1 ;;
     esac
 done
@@ -53,7 +59,7 @@ EOF
 if [ "$DO_DEPS" = 1 ]; then
     say "Dépendances"
     pkgs=()
-    for p in conky-all curl libnotify-bin gir1.2-soup-3.0 libglib2.0-bin iproute2 python3; do
+    for p in conky-all curl libnotify-bin gir1.2-soup-3.0 libglib2.0-bin iproute2 python3 jq dconf-cli; do
         dpkg -s "$p" >/dev/null 2>&1 || pkgs+=("$p")
     done
     if [ ${#pkgs[@]} -gt 0 ]; then
@@ -77,6 +83,8 @@ say "Dynamic Island v2"
 mkdir -p "$(dirname "$EXT_DIR")"
 backup "$EXT_DIR"
 cp -r "$REPO/extension/$UUID" "$EXT_DIR"
+# copie de secours du daemon keycast dans l'extension (chemin de repli si le dossier partagé manque)
+cp "$REPO/keycast/keycast-daemon.py" "$EXT_DIR/keycast-daemon.py" 2>/dev/null || true
 glib-compile-schemas "$EXT_DIR/schemas/"
 ext_list add "$UUID"
 ext_list remove "dynamic-island@jordan"
@@ -144,6 +152,46 @@ for event, entries in hook.items():
 json.dump(data, open(path, 'w'), indent=2, ensure_ascii=False)
 EOF
     ok "hook Stop fusionné dans ~/.claude/settings.json (sauvegarde .bak créée)"
+fi
+
+# ---------------------------------------------------------------- fonds d'ecran
+if [ "$DO_WALL" = 1 ]; then
+    say "Fonds d'écran + diaporama"
+    mkdir -p "$DATA_DIR/wallpapers" "$HOME/.config/systemd/user"
+    cp "$REPO/wallpapers/wallpaper-dl.sh" "$REPO/wallpapers/wallpaper-next.sh" \
+       "$REPO/wallpapers/slideshow-ctl.sh" "$DATA_DIR/wallpapers/"
+    chmod +x "$DATA_DIR/wallpapers/"*.sh
+    cp "$REPO/wallpapers/slideshow.service" "$REPO/wallpapers/slideshow.timer" "$HOME/.config/systemd/user/"
+    systemctl --user daemon-reload 2>/dev/null || true
+    ok "scripts installés → $DATA_DIR/wallpapers"
+    warn "télécharge des fonds :  $DATA_DIR/wallpapers/wallpaper-dl.sh both 15"
+    warn "active le diaporama  :  $DATA_DIR/wallpapers/slideshow-ctl.sh on"
+fi
+
+# ---------------------------------------------------------------- keycast
+if [ "$DO_KEYCAST" = 1 ]; then
+    say "Afficheur de touches (keycast)"
+    mkdir -p "$DATA_DIR/keycast"
+    cp "$REPO/keycast/keycast-daemon.py" "$DATA_DIR/keycast/"
+    chmod +x "$DATA_DIR/keycast/keycast-daemon.py"
+    ok "daemon installé → $DATA_DIR/keycast"
+    if id -nG | tr ' ' '\n' | grep -qx input; then
+        ok "déjà dans le groupe 'input' (clavier lisible)"
+    else
+        warn "requis une fois :  sudo usermod -aG input $USER   puis reconnexion"
+    fi
+    warn "ensuite : menu de l'îlot (clic droit) → ⌨️ Afficher les touches à l'écran"
+fi
+
+# ---------------------------------------------------------------- theme Shadow
+if [ "$DO_THEME" = 1 ]; then
+    say "Thème Shadow"
+    mkdir -p "$DATA_DIR/theme"
+    cp "$REPO/theme/shadow-theme.sh" "$REPO/theme/palette.sh" "$DATA_DIR/theme/"
+    chmod +x "$DATA_DIR/theme/shadow-theme.sh"
+    ok "scripts installés → $DATA_DIR/theme (non appliqué automatiquement)"
+    warn "applique quand tu veux :  $DATA_DIR/theme/shadow-theme.sh apply"
+    warn "revenir en arrière      :  $DATA_DIR/theme/shadow-theme.sh revert"
 fi
 
 echo

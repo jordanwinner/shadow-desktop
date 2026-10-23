@@ -1,2 +1,4 @@
 gschemas.compiled
 *.bak*
+__pycache__/
+*.pyc

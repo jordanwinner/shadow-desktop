@@ -12,4 +12,17 @@ pkill -x conky 2>/dev/null || true
 rm -f "$HOME/.config/autostart/conky.desktop"
 echo "✓ Conky arrêté et retiré du démarrage (config laissée dans ~/.config/conky)"
 
+# diaporama de fonds d'écran
+systemctl --user disable --now slideshow.timer 2>/dev/null || true
+rm -f "$HOME/.config/systemd/user/slideshow.timer" "$HOME/.config/systemd/user/slideshow.service"
+systemctl --user daemon-reload 2>/dev/null || true
+echo "✓ diaporama désactivé (images laissées dans ~/Images/Wallpapers)"
+
+# thème Shadow : propose de revenir à l'état sauvegardé
+THEME_SH="$HOME/.local/share/shadow-desktop/theme/shadow-theme.sh"
+if [ -x "$THEME_SH" ] && [ -f "$HOME/.local/share/shadow-desktop/theme-backup/latest" ]; then
+    echo "→ pour restaurer ton apparence d'avant le thème : $THEME_SH revert"
+fi
+
+echo "✓ scripts (fonds, keycast, thème) laissés dans ~/.local/share/shadow-desktop"
 echo "Pour réactiver les graphes du haut : gnome-extensions enable system-monitor-next@paradoxxx.zero.gmail.com"

@@ -1,6 +1,6 @@
 # shadow-desktop
 
-Mon setup de bureau Ubuntu (GNOME 46, Wayland) : un **Dynamic Island** façon iPhone et un **HUD cyber** Conky, dans un style OLED commun.
+Mon setup de bureau Ubuntu (GNOME 46, Wayland) : un **Dynamic Island** façon iPhone, un **HUD cyber** Conky, un **afficheur de touches**, un **gestionnaire de fonds d'écran** (anime / hacker + diaporama) et un **thème Shadow** complet, dans un style sombre commun.
 
 ## Installation
 
@@ -20,6 +20,9 @@ Options :
 | `--no-conky` | sans le HUD Conky |
 | `--no-claude` | sans le hook d'alertes Claude Code |
 | `--no-gnome` | ne touche pas aux réglages GNOME |
+| `--no-wallpapers` | sans les scripts de fonds d'écran / diaporama |
+| `--no-keycast` | sans l'afficheur de touches |
+| `--no-theme` | n'installe pas les scripts du thème Shadow |
 
 `./install.sh` peut être relancé autant de fois que nécessaire. Avant d'écraser quoi que ce soit, il fait une sauvegarde `.bak-<date>`. Pour tout retirer : `./uninstall.sh`.
 
@@ -33,7 +36,7 @@ Options :
 - **Au survol**, un carrousel : calendrier, météo détaillée, lecteur MPRIS (barre de progression cliquable), système (jauges, réseau, temps depuis l'allumage).
 - **Notifications** : elles s'affichent brièvement dans l'îlot, avec un badge et un panneau d'actions.
 - **Alertes** : surchauffe à 95 °C ou plus, batterie à 15 % puis 5 %.
-- **Clic droit** : mode de repos, masquer, épingler, déployer au clic, transparence, thème, réglages.
+- **Clic droit** : mode de repos, masquer, épingler, déployer au clic, **afficher les touches à l'écran**, transparence, thème, réglages.
 - **Réglages** : 5 thèmes (OLED, Graphite, Bleu nuit, Violet, Fluent), transparence, taille, masquage automatique, recherche de ville, °C / °F.
 
 Clic molette : passe au mode de repos suivant. Molette : change de vue, de piste ou de citation.
@@ -43,6 +46,21 @@ Clic molette : passe au mode de repos suivant. Molette : change de vue, de piste
 `@HOME@` et `@NET_IF@` sont remplacés au moment de l'installation.
 
 > Les barres de `scripts/bars.lua` sont placées en pixels pour l'échelle d'affichage de shadow. Sur un autre écran, ajuste `BARS` (position y) et `BAR_X`.
+
+### `keycast/`: l'afficheur de touches
+`keycast-daemon.py` lit directement `/dev/input` (aucune dépendance Python) et imprime chaque appui / raccourci. L'îlot le lance et affiche les touches en **pastilles au bas de l'écran**, qui s'estompent après ~1,5 s — pratique pour les démos, le screencast et l'apprentissage des raccourcis.
+- Activation : **clic droit sur l'îlot → ⌨️ Afficher les touches à l'écran**.
+- Nécessite d'être dans le groupe `input` : `sudo usermod -aG input $USER` puis reconnexion.
+- Clavier **AZERTY** pris en charge (les lettres suivent les positions physiques).
+
+### `wallpapers/`: fonds d'écran + diaporama
+- `wallpaper-dl.sh <anime|hacker|both> [n]` : télécharge depuis Wallhaven (SFW only) dans `~/Images/Wallpapers/<thème>`.
+- `wallpaper-next.sh [thème]` : applique un fond aléatoire tout de suite.
+- `slideshow-ctl.sh <on|off|status|interval MIN>` : diaporama via timer systemd utilisateur (15 min par défaut).
+
+### `theme/`: le thème Shadow
+`shadow-theme.sh apply` harmonise tout le bureau (GTK, shell, icônes, curseur, polices, dock) en un dark/hacker cohérent de palette **Tokyonight**, injecte cette palette dans **libadwaita** (Nautilus, Réglages GNOME…) et installe un profil **konsole** assorti. Les couleurs sont centralisées dans `palette.sh`.
+- **Réversible** : `apply` sauvegarde d'abord ton état complet ; `revert` le restaure. `status` affiche l'état courant.
 
 ### `claude/stop-hook.json`
 Ce hook Claude Code envoie une notification quand une tâche se termine, et l'îlot l'affiche. Il est **fusionné** dans `~/.claude/settings.json`, sans écraser le reste du fichier.

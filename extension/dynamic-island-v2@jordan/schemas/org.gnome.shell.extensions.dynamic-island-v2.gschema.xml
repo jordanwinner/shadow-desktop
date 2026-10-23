@@ -73,5 +73,14 @@
       <default>true</default>
       <summary>Alertes surchauffe / batterie faible</summary>
     </key>
+    <key name="keycast" type="b">
+      <default>false</default>
+      <summary>Afficher les touches pressées à l'écran (keycast)</summary>
+    </key>
+    <key name="keycast-timeout" type="i">
+      <range min="600" max="4000"/>
+      <default>1500</default>
+      <summary>Durée d'affichage d'une touche (ms)</summary>
+    </key>
   </schema>
 </schemalist>
