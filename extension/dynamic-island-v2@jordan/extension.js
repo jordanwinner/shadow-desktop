@@ -159,6 +159,11 @@ export default class DynamicIslandV2 extends Extension {
             if (key === 'auto-hide' || key === 'expand-mode') this._wake();
             if (key === 'keycast') this._keycastApply();
             if (key === 'water-reminder' || key === 'water-interval') this._startWater();
+            if (key === 'lyrics') {
+                this._lyrics = null; this._lyricsFor = null;
+                if (this._settings.get_boolean('lyrics') && this._isMedia && this._track)
+                    this._fetchLyrics(this._track.title, this._track.artist, Math.round(this._track.length / 1e6));
+            }
             this._refresh(true);
         });
         this._monId = Main.layoutManager.connect('monitors-changed', () => { this._reposition(); this._positionPanel(); this._keycastPosition(); });
@@ -340,6 +345,9 @@ export default class DynamicIslandV2 extends Extension {
         this._miKeycast = new PopupMenu.PopupSwitchMenuItem('⌨️  Afficher les touches à l\'écran', false);
         this._miKeycast.connect('toggled', (_i, on) => this._settings.set_boolean('keycast', on));
         this._menu.addMenuItem(this._miKeycast);
+        this._miLyrics = new PopupMenu.PopupSwitchMenuItem('🎤  Paroles synchronisées', false);
+        this._miLyrics.connect('toggled', (_i, on) => this._settings.set_boolean('lyrics', on));
+        this._menu.addMenuItem(this._miLyrics);
         const notifs = new PopupMenu.PopupMenuItem('🔔  Notifications');
         notifs.connect('activate', () => this._togglePanel());
         this._menu.addMenuItem(notifs);
@@ -391,6 +399,7 @@ export default class DynamicIslandV2 extends Extension {
         this._miPin.setToggleState(this._pinned);
         this._miClick.setToggleState(this._clickMode());
         this._miKeycast.setToggleState(this._settings.get_boolean('keycast'));
+        this._miLyrics.setToggleState(this._settings.get_boolean('lyrics'));
     }
 
     _clickMode() { return this._settings.get_string('expand-mode') === 'click'; }
@@ -1470,6 +1479,7 @@ export default class DynamicIslandV2 extends Extension {
     // ================= PAROLES SYNCHRONISÉES (lrclib.net) =================
     _fetchLyrics(title, artist, durSec) {
         if (!this._soup || !title) return;
+        if (!this._settings.get_boolean('lyrics')) return;
         const q = s => encodeURIComponent(s || '');
         let url = `https://lrclib.net/api/get?track_name=${q(title)}&artist_name=${q(artist)}`;
         if (durSec > 0) url += `&duration=${durSec}`;

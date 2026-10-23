@@ -97,6 +97,10 @@
       <default>[]</default>
       <summary>Tâches à faire (format « 0|texte » ou « 1|texte » si faite)</summary>
     </key>
+    <key name="lyrics" type="b">
+      <default>true</default>
+      <summary>Afficher les paroles synchronisées dans la carte média</summary>
+    </key>
     <key name="water-reminder" type="b">
       <default>false</default>
       <summary>Rappel périodique de boire de l'eau</summary>

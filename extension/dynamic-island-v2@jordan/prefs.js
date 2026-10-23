@@ -49,6 +49,9 @@ export default class DynamicIslandPrefs extends ExtensionPreferences {
         const alerts = new Adw.SwitchRow({title: 'Alertes système', subtitle: 'Surchauffe (≥ 95 °C) et batterie faible (15 % / 5 %)'});
         settings.bind('alerts', alerts, 'active', 0);
         behave.add(alerts);
+        const lyrics = new Adw.SwitchRow({title: 'Paroles synchronisées', subtitle: 'Dans la carte média, via lrclib.net (requêtes réseau)'});
+        settings.bind('lyrics', lyrics, 'active', 0);
+        behave.add(lyrics);
 
         // ---- Groupe Keycast ----
         const kc = new Adw.PreferencesGroup({title: 'Touches à l\'écran (keycast)',
