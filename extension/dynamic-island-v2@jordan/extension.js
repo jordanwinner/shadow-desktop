@@ -136,6 +136,7 @@ export default class DynamicIslandV2 extends Extension {
         this._cc = null;
         this._lyrics = null;
         this._lyricsFor = null;
+        this._subLast = 0;
         this._findSensors();
 
         this._buildIsland();
@@ -150,6 +151,8 @@ export default class DynamicIslandV2 extends Extension {
         this._ccPath = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'share', 'shadow-desktop', 'claude-status.json']);
         this._ccSetupMonitor();
         this._onClaudeStatus();
+        this._subPath = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'share', 'shadow-desktop', 'subtitle.json']);
+        this._subSetupMonitor();
         this._startWater();
         this._applyLook();
         this._settingsId = this._settings.connect('changed', (_s, key) => {
@@ -166,7 +169,7 @@ export default class DynamicIslandV2 extends Extension {
             }
             this._refresh(true);
         });
-        this._monId = Main.layoutManager.connect('monitors-changed', () => { this._reposition(); this._positionPanel(); this._keycastPosition(); });
+        this._monId = Main.layoutManager.connect('monitors-changed', () => { this._reposition(); this._positionPanel(); this._keycastPosition(); this._subPosition(); });
 
         this._fetchWeather();
         this._tick();
@@ -182,6 +185,7 @@ export default class DynamicIslandV2 extends Extension {
     disable() {
         this._keycastStop();
         this._ccCleanup();
+        this._subCleanup();
         for (const id of ['_tickId', '_eqId', '_quoteId', '_flashId', '_weatherId', '_hoverId', '_statsId', '_pomoId', '_waterId']) {
             if (this[id]) { GLib.source_remove(this[id]); this[id] = 0; }
         }
@@ -1101,6 +1105,83 @@ export default class DynamicIslandV2 extends Extension {
         }
         this._card.add_child(col);
         if (['running', 'thinking', 'waiting'].includes(d.state)) this._ccPulse(dot);
+    }
+
+    // ================= SOUS-TITRES TRADUITS (overlay plein écran) =================
+    // shadow-dub écrit la traduction dans subtitle.json ; on l'affiche en bas de l'écran.
+    _subSetupMonitor() {
+        try {
+            const f = Gio.File.new_for_path(this._subPath);
+            this._subMon = f.monitor_file(Gio.FileMonitorFlags.NONE, null);
+            this._subMonId = this._subMon.connect('changed', () => {
+                if (this._subDeb) GLib.source_remove(this._subDeb);
+                this._subDeb = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 60, () => {
+                    this._subDeb = 0; this._onSubtitle(); return GLib.SOURCE_REMOVE;
+                });
+            });
+        } catch (_e) {}
+    }
+
+    _onSubtitle() {
+        const raw = this._read(this._subPath);
+        if (!raw) return;
+        let d;
+        try { d = JSON.parse(raw); } catch (_e) { return; }
+        if (!d || !d.tr || d.ts === this._subLast) return;
+        if (Date.now() / 1000 - d.ts > 10) return;      // ligne trop vieille → ignorée
+        this._subLast = d.ts;
+        this._subShow(d.tr, d.src);
+    }
+
+    _subBuild() {
+        if (this._subRow) return;
+        this._subRow = new St.Widget({layout_manager: new Clutter.BinLayout(), reactive: false});
+        this._subBox = new St.BoxLayout({style_class: 'di-sub', vertical: true,
+            x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.END});
+        this._subTr = new St.Label({style_class: 'di-sub-tr'});
+        this._subSrc = new St.Label({style_class: 'di-sub-src'});
+        try {
+            this._subTr.clutter_text.line_wrap = true; this._subTr.clutter_text.line_alignment = 1;
+            this._subSrc.clutter_text.line_wrap = true; this._subSrc.clutter_text.line_alignment = 1;
+        } catch (_e) {}
+        this._subBox.add_child(this._subTr);
+        this._subBox.add_child(this._subSrc);
+        this._subRow.add_child(this._subBox);
+        Main.layoutManager.addChrome(this._subRow, {affectsStruts: false, trackFullscreen: false});
+        this._subPosition();
+    }
+
+    _subPosition() {
+        if (!this._subRow) return;
+        const m = Main.layoutManager.primaryMonitor;
+        if (!m) return;
+        this._subRow.set_size(Math.round(m.width * 0.8), 150);
+        this._subRow.set_position(m.x + Math.round(m.width * 0.1), m.y + m.height - 230);
+    }
+
+    _subShow(tr, src) {
+        this._subBuild();
+        try {
+            this._subTr.set_text(tr || '');
+            this._subSrc.set_text(src || '');
+            this._subSrc.visible = !!src;
+        } catch (_e) {}
+        this._subRow.show();
+        this._subRow.opacity = 255;
+        if (this._subHideId) GLib.source_remove(this._subHideId);
+        this._subHideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 6000, () => {
+            this._subHideId = 0;
+            if (this._subRow) this._subRow.ease({opacity: 0, duration: 400,
+                onComplete: () => { try { if (this._subRow) this._subRow.hide(); } catch (_e) {} }});
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _subCleanup() {
+        if (this._subDeb) { GLib.source_remove(this._subDeb); this._subDeb = 0; }
+        if (this._subHideId) { GLib.source_remove(this._subHideId); this._subHideId = 0; }
+        if (this._subMon) { try { this._subMon.disconnect(this._subMonId); this._subMon.cancel(); } catch (_e) {} this._subMon = null; }
+        if (this._subRow) { Main.layoutManager.removeChrome(this._subRow); this._subRow.destroy(); this._subRow = null; this._subBox = null; }
     }
 
     _fmtRate(bps) {
