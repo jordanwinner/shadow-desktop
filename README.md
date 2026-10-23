@@ -29,11 +29,12 @@ Options :
 ## Contenu
 
 ### `extension/dynamic-island-v2@jordan`: l'îlot
-- **Au repos**, trois modes au choix :
+- **Au repos**, quatre modes au choix :
   - heure + météo (Open-Meteo, sans clé, Cotonou par défaut)
   - heure + paroles anime
   - ressources CPU / GPU / RAM / température / batterie
-- **Au survol**, un carrousel : calendrier, météo détaillée, lecteur MPRIS (barre de progression cliquable), système (jauges, réseau, temps depuis l'allumage), et **Contrôles** (volume, luminosité, fond d'écran suivant / téléchargement / diaporama).
+  - **mascotte** : un petit visage à deux yeux qui clignent
+- **Au survol**, un carrousel : calendrier, météo détaillée, lecteur MPRIS (barre de progression cliquable), système (jauges, réseau, temps depuis l'allumage), **Contrôles** (volume, luminosité, fond d'écran), **Minuteur Pomodoro** (concentration + pause, notifié) et **To-do** (cases à cocher, géré par `shadow todo`).
 - **Notifications** : elles s'affichent brièvement dans l'îlot, avec un badge et un panneau d'actions.
 - **Alertes** : surchauffe à 95 °C ou plus, batterie à 15 % puis 5 %.
 - **Clic droit** : mode de repos, masquer, épingler, déployer au clic, **afficher les touches à l'écran**, transparence, thème, réglages.
@@ -56,6 +57,7 @@ shadow wall next auto         # fond adapté à l'heure (anime le jour, hacker l
 shadow wall dl both 20        # télécharge 20 fonds par thème
 shadow wall slideshow toggle  # diaporama on/off
 shadow keycast on|off|toggle  # touches à l'écran
+shadow todo add "ma tâche"    # to-do de l'îlot (list / done N / rm N / clear)
 shadow keys install|remove    # raccourcis Super+Shift+W/S/K (réversibles)
 shadow fetch                  # infos système façon Shadow (fastfetch)
 ```

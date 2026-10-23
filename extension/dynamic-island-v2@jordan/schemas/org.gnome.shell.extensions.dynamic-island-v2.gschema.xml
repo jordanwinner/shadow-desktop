@@ -6,6 +6,7 @@
         <choice value="weather"/>
         <choice value="quotes"/>
         <choice value="stats"/>
+        <choice value="mascot"/>
       </choices>
       <default>'weather'</default>
       <summary>Contenu de la pastille au repos</summary>
@@ -81,6 +82,20 @@
       <range min="600" max="4000"/>
       <default>1500</default>
       <summary>Durée d'affichage d'une touche (ms)</summary>
+    </key>
+    <key name="focus-minutes" type="i">
+      <range min="1" max="120"/>
+      <default>25</default>
+      <summary>Durée d'une session de concentration (minutes)</summary>
+    </key>
+    <key name="break-minutes" type="i">
+      <range min="1" max="60"/>
+      <default>5</default>
+      <summary>Durée d'une pause (minutes)</summary>
+    </key>
+    <key name="todos" type="as">
+      <default>[]</default>
+      <summary>Tâches à faire (format « 0|texte » ou « 1|texte » si faite)</summary>
     </key>
   </schema>
 </schemalist>

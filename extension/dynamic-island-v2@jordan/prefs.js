@@ -8,7 +8,7 @@ import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/ex
 // [valeur, libelle] pour chaque liste deroulante
 const THEMES = [['oled', 'Noir OLED'], ['graphite', 'Graphite'], ['midnight', 'Bleu nuit'], ['purple', 'Violet profond'], ['fluent', 'Fluent (style Windows 11)']];
 const OPACITIES = [[100, 'Opaque (100 %)'], [85, '85 %'], [70, '70 %'], [55, '55 %'], [40, '40 %']];
-const IDLE_MODES = [['weather', 'Heure + météo'], ['quotes', 'Heure + paroles anime'], ['stats', 'Ressources (CPU, RAM, temp…)']];
+const IDLE_MODES = [['weather', 'Heure + météo'], ['quotes', 'Heure + paroles anime'], ['stats', 'Ressources (CPU, RAM, temp…)'], ['mascot', 'Mascotte (yeux qui clignent)']];
 const EXPAND = [['hover', 'Au survol'], ['click', 'Au clic']];
 const HIDE = [[0, 'Jamais'], [5, 'Après 5 secondes'], [10, 'Après 10 secondes'], [30, 'Après 30 secondes'], [60, 'Après 60 secondes']];
 const UNITS = [['c', 'Celsius (°C)'], ['f', 'Fahrenheit (°F)']];
@@ -63,6 +63,19 @@ export default class DynamicIslandPrefs extends ExtensionPreferences {
         });
         settings.bind('keycast-timeout', kcTo, 'value', 0);
         kc.add(kcTo);
+
+        // ---- Groupe Minuteur (Pomodoro) ----
+        const pomo = new Adw.PreferencesGroup({title: 'Minuteur (Pomodoro)',
+            description: 'Carte « Focus » du carrousel : session de concentration puis pause.'});
+        page.add(pomo);
+        const fMin = new Adw.SpinRow({title: 'Durée de concentration', subtitle: 'Minutes',
+            adjustment: new Gtk.Adjustment({lower: 1, upper: 120, step_increment: 1, page_increment: 5})});
+        settings.bind('focus-minutes', fMin, 'value', 0);
+        pomo.add(fMin);
+        const bMin = new Adw.SpinRow({title: 'Durée de pause', subtitle: 'Minutes',
+            adjustment: new Gtk.Adjustment({lower: 1, upper: 60, step_increment: 1, page_increment: 5})});
+        settings.bind('break-minutes', bMin, 'value', 0);
+        pomo.add(bMin);
 
         // ---- Page Meteo ----
         const wpage = new Adw.PreferencesPage({title: 'Météo', icon_name: 'weather-few-clouds-symbolic'});

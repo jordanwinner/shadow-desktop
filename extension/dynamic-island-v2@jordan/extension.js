@@ -16,7 +16,7 @@ const PAD_X = 16;           // padding horizontal de la pastille (x2) + bordure
 const MAX_W = 560;
 const H_IDLE = 30, H_MEDIA = 34, H_NOTIF = 56;
 // taille de la carte deployee (survol) par vue
-const EXP_SIZE = {calendar: [356, 132], weather: [384, 112], media: [404, 150], system: [392, 124], controls: [412, 182]};
+const EXP_SIZE = {calendar: [356, 132], weather: [384, 112], media: [404, 150], system: [392, 124], controls: [412, 182], focus: [360, 150], todo: [384, 176]};
 
 // ressources : [cle, etiquette, couleur]
 const GAUGES = [
@@ -130,6 +130,9 @@ export default class DynamicIslandV2 extends Extension {
         this._kcProc = null;
         this._ctl = null;
         this._ctlSlide = null;
+        this._fc = null;
+        this._pomoId = 0;
+        this._pomo = {mode: 'focus', remaining: 25 * 60, running: false};
         this._findSensors();
 
         this._buildIsland();
@@ -165,7 +168,7 @@ export default class DynamicIslandV2 extends Extension {
 
     disable() {
         this._keycastStop();
-        for (const id of ['_tickId', '_eqId', '_quoteId', '_flashId', '_weatherId', '_hoverId', '_statsId']) {
+        for (const id of ['_tickId', '_eqId', '_quoteId', '_flashId', '_weatherId', '_hoverId', '_statsId', '_pomoId']) {
             if (this[id]) { GLib.source_remove(this[id]); this[id] = 0; }
         }
         if (this._cancel) { this._cancel.cancel(); this._cancel = null; }
@@ -208,6 +211,16 @@ export default class DynamicIslandV2 extends Extension {
         this._quoteBy = new St.Label({style_class: 'di-quote-by', y_align: Clutter.ActorAlign.CENTER});
         this._quoteBox.add_child(this._quote);
         this._quoteBox.add_child(this._quoteBy);
+        // mode "mascotte" : un petit visage a deux yeux qui clignent
+        this._mascotBox = new St.BoxLayout({style_class: 'di-mascot', y_align: Clutter.ActorAlign.CENTER});
+        this._eyes = [];
+        for (let i = 0; i < 2; i++) {
+            const eye = new St.Widget({style_class: 'di-eye', y_align: Clutter.ActorAlign.CENTER});
+            eye.set_size(11, 15);
+            eye.set_pivot_point(0.5, 0.5);
+            this._mascotBox.add_child(eye);
+            this._eyes.push(eye);
+        }
         // mode "ressources" : puces CPU / GPU / RAM / TEMP / BAT a la place de l'heure
         this._statsBox = new St.BoxLayout({style_class: 'di-stats', y_align: Clutter.ActorAlign.CENTER});
         this._pillGauges = GAUGES.map(([key, tag, color]) => {
@@ -216,7 +229,7 @@ export default class DynamicIslandV2 extends Extension {
             return g;
         });
         this._badge = new St.Label({style_class: 'di-badge', y_align: Clutter.ActorAlign.CENTER});
-        for (const w of [this._clock, this._sep, this._wxBox, this._quoteBox, this._statsBox, this._badge]) this._idleBox.add_child(w);
+        for (const w of [this._clock, this._sep, this._wxBox, this._quoteBox, this._mascotBox, this._statsBox, this._badge]) this._idleBox.add_child(w);
 
         // --- Vue media compacte : pochette ronde ... visualiseur ---
         this._mediaBox = new St.BoxLayout({style_class: 'di-media', y_align: Clutter.ActorAlign.CENTER});
@@ -299,9 +312,12 @@ export default class DynamicIslandV2 extends Extension {
         this._miQuotes.connect('activate', () => this._settings.set_string('idle-mode', 'quotes'));
         this._miStats = new PopupMenu.PopupMenuItem('📊  Ressources (CPU, RAM, temp…)');
         this._miStats.connect('activate', () => this._settings.set_string('idle-mode', 'stats'));
+        this._miMascot = new PopupMenu.PopupMenuItem('🐱  Mascotte (yeux qui clignent)');
+        this._miMascot.connect('activate', () => this._settings.set_string('idle-mode', 'mascot'));
         this._menu.addMenuItem(this._miWeather);
         this._menu.addMenuItem(this._miQuotes);
         this._menu.addMenuItem(this._miStats);
+        this._menu.addMenuItem(this._miMascot);
         this._menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem('Îlot'));
         const hide = new PopupMenu.PopupMenuItem('🙈  Masquer (survoler pour revenir)');
         hide.connect('activate', () => { this._pinned = false; this._expanded = false; this._hidden = true; this._refresh(); });
@@ -357,7 +373,7 @@ export default class DynamicIslandV2 extends Extension {
     _syncMenu() {
         const dot = on => (on ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
         const mode = this._mode();
-        for (const [item, m] of [[this._miWeather, 'weather'], [this._miQuotes, 'quotes'], [this._miStats, 'stats']])
+        for (const [item, m] of [[this._miWeather, 'weather'], [this._miQuotes, 'quotes'], [this._miStats, 'stats'], [this._miMascot, 'mascot']])
             item.setOrnament(dot(mode === m));
         const op = this._settings.get_int('opacity');
         for (const [it, o] of this._opacityItems) it.setOrnament(dot(o === op));
@@ -528,7 +544,7 @@ export default class DynamicIslandV2 extends Extension {
     _mode() { return this._settings.get_string('idle-mode'); }
 
     _toggleIdleMode() {
-        const order = ['weather', 'quotes', 'stats'];
+        const order = ['weather', 'quotes', 'stats', 'mascot'];
         this._settings.set_string('idle-mode', order[(order.indexOf(this._mode()) + 1) % order.length]);
     }
 
@@ -605,7 +621,10 @@ export default class DynamicIslandV2 extends Extension {
         this._refresh();
     }
 
-    _views() { return this._isMedia ? ['media', 'calendar', 'weather', 'system', 'controls'] : ['calendar', 'weather', 'system', 'controls']; }
+    _views() {
+        const base = ['calendar', 'weather', 'system', 'controls', 'focus', 'todo'];
+        return this._isMedia ? ['media', ...base] : base;
+    }
 
     _viewName() {
         const v = this._views();
@@ -637,6 +656,8 @@ export default class DynamicIslandV2 extends Extension {
             : v === 'weather' ? `wx|${w ? w.stamp : 0}`
             : v === 'system' ? 'sys'
             : v === 'controls' ? 'ctl'
+            : v === 'focus' ? 'focus'
+            : v === 'todo' ? `todo|${this._settings.get_strv('todos').join('¦')}`
             : `md|${t.title}|${t.artist}|${t.artUrl}`;
         if (force || key !== this._expKey) {
             this._expKey = key;
@@ -645,16 +666,20 @@ export default class DynamicIslandV2 extends Extension {
             this._sc = null;
             this._ctl = null;
             this._ctlSlide = null;
+            this._fc = null;
             if (v === 'calendar') this._buildCalendar(now);
             else if (v === 'weather') this._buildWeatherCard();
             else if (v === 'system') this._buildSystemCard();
             else if (v === 'controls') this._buildControlsCard();
+            else if (v === 'focus') this._buildFocusCard();
+            else if (v === 'todo') this._buildTodoCard();
             else this._buildMediaCard();
             this._renderDots();
         }
         if (v === 'media') this._updateMediaCard();
         if (v === 'system') this._updateSystemCard();
         if (v === 'controls') this._ctrlRefresh();
+        if (v === 'focus') this._updateFocusCard();
     }
 
     // ================= RESSOURCES =================
@@ -851,6 +876,125 @@ export default class DynamicIslandV2 extends Extension {
                 try { this._ctlSlide.child.set_text(out.trim() === 'active' ? '⏸ Diapo' : '🎞 Diapo'); } catch (_e) {}
             });
         }
+    }
+
+    // ================= MINUTEUR / POMODORO =================
+    _pomoDur(mode) { return 60 * this._settings.get_int(mode === 'break' ? 'break-minutes' : 'focus-minutes'); }
+
+    _pomoToggle() {
+        this._pomo.running = !this._pomo.running;
+        if (this._pomo.running) {
+            if (this._pomo.remaining <= 0) this._pomo.remaining = this._pomoDur(this._pomo.mode);
+            if (!this._pomoId) this._pomoId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => this._pomoTick());
+        }
+        this._updateFocusCard();
+    }
+
+    _pomoTick() {
+        if (!this._island || !this._pomo.running) { this._pomoId = 0; return GLib.SOURCE_REMOVE; }
+        this._pomo.remaining -= 1;
+        if (this._pomo.remaining <= 0) {
+            const done = this._pomo.mode;
+            this._pomo.mode = done === 'focus' ? 'break' : 'focus';
+            this._pomo.remaining = this._pomoDur(this._pomo.mode);
+            this._pomo.running = false;
+            this._pomoId = 0;
+            Main.notify('⏱️ Pomodoro', done === 'focus' ? 'Session terminée — fais une pause !' : 'Pause finie — au boulot !');
+            this._wake();
+            this._updateFocusCard();
+            return GLib.SOURCE_REMOVE;
+        }
+        this._updateFocusCard();
+        return GLib.SOURCE_CONTINUE;
+    }
+
+    _pomoSetMode(mode) {
+        this._pomo.mode = mode;
+        this._pomo.running = false;
+        if (this._pomoId) { GLib.source_remove(this._pomoId); this._pomoId = 0; }
+        this._pomo.remaining = this._pomoDur(mode);
+        this._updateFocusCard();
+    }
+
+    _pomoReset() {
+        this._pomo.running = false;
+        if (this._pomoId) { GLib.source_remove(this._pomoId); this._pomoId = 0; }
+        this._pomo.remaining = this._pomoDur(this._pomo.mode);
+        this._updateFocusCard();
+    }
+
+    _buildFocusCard() {
+        const col = new St.BoxLayout({style_class: 'di-focus', vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        const tabs = new St.BoxLayout({style_class: 'di-focus-tabs', x_align: Clutter.ActorAlign.CENTER});
+        const fBtn = this._mkBtn(null, 'Focus', () => this._pomoSetMode('focus'), 'di-focus-tab');
+        const bBtn = this._mkBtn(null, 'Pause', () => this._pomoSetMode('break'), 'di-focus-tab');
+        tabs.add_child(fBtn); tabs.add_child(bBtn);
+        col.add_child(tabs);
+        const time = new St.Label({style_class: 'di-focus-time', x_align: Clutter.ActorAlign.CENTER});
+        col.add_child(time);
+        const ctr = new St.BoxLayout({style_class: 'di-focus-ctr', x_align: Clutter.ActorAlign.CENTER});
+        const play = this._mkBtn('media-playback-start-symbolic', '', () => this._pomoToggle(), 'di-cbtn di-cbtn-main');
+        ctr.add_child(play);
+        ctr.add_child(this._mkBtn('view-refresh-symbolic', '', () => this._pomoReset(), 'di-cbtn'));
+        col.add_child(ctr);
+        this._card.add_child(col);
+        this._fc = {time, play, fBtn, bBtn};
+        this._updateFocusCard();
+    }
+
+    _updateFocusCard() {
+        const fc = this._fc;
+        if (!fc) return;
+        const r = Math.max(0, this._pomo.remaining);
+        const mm = String(Math.floor(r / 60)).padStart(2, '0');
+        const ss = String(r % 60).padStart(2, '0');
+        try {
+            fc.time.set_text(`${mm}:${ss}`);
+            fc.play.child.icon_name = this._pomo.running ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic';
+            fc.fBtn.remove_style_class_name('active');
+            fc.bBtn.remove_style_class_name('active');
+            (this._pomo.mode === 'focus' ? fc.fBtn : fc.bBtn).add_style_class_name('active');
+        } catch (_e) {}
+    }
+
+    // ================= TO-DO =================
+    _todoToggle(i) {
+        const list = this._settings.get_strv('todos');
+        if (i < 0 || i >= list.length) return;
+        const done = list[i].startsWith('1|');
+        list[i] = (done ? '0|' : '1|') + list[i].slice(2);
+        this._settings.set_strv('todos', list);
+        this._expKey = null;
+        this._refresh(true);
+    }
+
+    _buildTodoCard() {
+        const col = new St.BoxLayout({style_class: 'di-todo', vertical: true, x_expand: true});
+        const list = this._settings.get_strv('todos');
+        const done = list.filter(t => t.startsWith('1|')).length;
+        const head = new St.BoxLayout({style_class: 'di-todo-head'});
+        head.add_child(new St.Label({text: 'À faire', style_class: 'di-sys-title', x_expand: true}));
+        head.add_child(new St.Label({text: `${done}/${list.length}`, style_class: 'di-todo-count'}));
+        col.add_child(head);
+        if (list.length === 0) {
+            col.add_child(new St.Label({text: 'Ajoute une tâche :  shadow todo add "…"', style_class: 'di-ctl-note'}));
+        } else {
+            const box = new St.BoxLayout({style_class: 'di-todo-list', vertical: true});
+            list.slice(0, 5).forEach((raw, i) => {
+                const isDone = raw.startsWith('1|');
+                const row = new St.Button({style_class: 'di-todo-row', x_expand: true, can_focus: false});
+                const inner = new St.BoxLayout({x_expand: true});
+                inner.add_child(new St.Label({text: isDone ? '✓' : '○',
+                    style_class: isDone ? 'di-todo-check done' : 'di-todo-check', y_align: Clutter.ActorAlign.CENTER}));
+                inner.add_child(new St.Label({text: this._clip(raw.slice(2), 32),
+                    style_class: isDone ? 'di-todo-text done' : 'di-todo-text', x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
+                row.set_child(inner);
+                row.connect('clicked', () => this._todoToggle(i));
+                box.add_child(row);
+            });
+            col.add_child(box);
+        }
+        this._card.add_child(col);
     }
 
     _fmtRate(bps) {
@@ -1138,11 +1282,12 @@ export default class DynamicIslandV2 extends Extension {
     _renderIdle() {
         this._clock.set_text(GLib.DateTime.new_now_local().format('%H:%M'));
         const mode = this._mode();
-        const q = mode === 'quotes', st = mode === 'stats';
-        this._clock.visible = !st;
-        this._sep.visible = !st;
+        const q = mode === 'quotes', st = mode === 'stats', ma = mode === 'mascot';
+        this._clock.visible = !st && !ma;
+        this._sep.visible = !st && !ma;
         this._wxBox.visible = mode === 'weather';
         this._quoteBox.visible = q;
+        this._mascotBox.visible = ma;
         this._statsBox.visible = st;
         if (st) {
             this._updateGauges(this._pillGauges);
@@ -1425,6 +1570,18 @@ export default class DynamicIslandV2 extends Extension {
         }
         this._checkIdleHide();
         this._refresh();
+        this._maybeBlink();
+    }
+
+    _maybeBlink() {
+        if (this._state !== 'idle' || this._mode() !== 'mascot' || !this._eyes) return;
+        if (this._nextBlink == null) this._nextBlink = 3;
+        if (--this._nextBlink > 0) return;
+        this._nextBlink = 3 + Math.floor(Math.random() * 4);   // reclin dans 3 à 6 s
+        for (const eye of this._eyes) {
+            eye.ease({scale_y: 0.12, duration: 90, mode: Clutter.AnimationMode.EASE_IN_QUAD,
+                onComplete: () => { try { eye.ease({scale_y: 1, duration: 130, mode: Clutter.AnimationMode.EASE_OUT_QUAD}); } catch (_e) {} }});
+        }
     }
 
     _renderMedia() {

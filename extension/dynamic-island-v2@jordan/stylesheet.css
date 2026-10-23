@@ -184,6 +184,14 @@
 /* pastille masquee : fine barre */
 .di-pill.hidden { padding: 0; border: none; }
 
+/* --- mode mascotte : yeux qui clignent --- */
+.di-mascot { spacing: 8px; padding: 2px 6px; }
+.di-eye {
+    background-color: #eef0ff;
+    border-radius: 999px;
+    box-shadow: 0 0 9px 1px rgba(187, 154, 247, 0.95);
+}
+
 /* --- carte Controles (volume / luminosite / fonds) --- */
 .di-ctl { spacing: 8px; padding: 4px 8px; }
 .di-ctl-row { spacing: 8px; padding: 2px 2px; }
@@ -206,6 +214,38 @@
 }
 .di-ctl-wbtn:hover { background-color: rgba(122, 162, 247, 0.35); }
 .di-ctl-note { color: rgba(255, 255, 255, 0.5); font-size: 11px; font-style: italic; }
+
+/* --- carte Minuteur / Pomodoro --- */
+.di-focus { spacing: 6px; padding: 2px 8px; }
+.di-focus-tabs { spacing: 6px; }
+.di-focus-tab {
+    color: rgba(255, 255, 255, 0.6);
+    background-color: rgba(255, 255, 255, 0.08);
+    border-radius: 999px;
+    padding: 3px 14px;
+    font-size: 11px;
+    font-weight: 700;
+}
+.di-focus-tab.active { color: #ffffff; background-color: rgba(122, 162, 247, 0.45); }
+.di-focus-time {
+    font-family: 'JetBrainsMono Nerd Font', monospace;
+    font-size: 40px;
+    font-weight: 800;
+    color: #ffffff;
+}
+.di-focus-ctr { spacing: 14px; }
+
+/* --- carte To-do --- */
+.di-todo { spacing: 6px; padding: 4px 10px; }
+.di-todo-head { spacing: 8px; }
+.di-todo-count { color: #7aa2f7; font-weight: 800; font-size: 12px; }
+.di-todo-list { spacing: 3px; }
+.di-todo-row { border-radius: 8px; padding: 3px 6px; }
+.di-todo-row:hover { background-color: rgba(255, 255, 255, 0.08); }
+.di-todo-check { color: #7aa2f7; font-weight: 800; font-size: 14px; width: 20px; }
+.di-todo-check.done { color: #9ece6a; }
+.di-todo-text { color: #e6edf7; font-size: 12px; }
+.di-todo-text.done { color: rgba(255, 255, 255, 0.4); }
 
 /* --- keycast : touches a l'ecran --- */
 .di-keycast { spacing: 8px; padding: 6px; }
