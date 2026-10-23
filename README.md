@@ -79,6 +79,10 @@ shadow fetch                  # infos système façon Shadow (fastfetch)
 `shadow-theme.sh apply` harmonise tout le bureau (GTK, shell, icônes, curseur, polices, dock) en un dark/hacker cohérent de palette **Tokyonight**, injecte cette palette dans **libadwaita** (Nautilus, Réglages GNOME…) et installe un profil **konsole** assorti. Les couleurs sont centralisées dans `palette.sh`.
 - **Réversible** : `apply` sauvegarde d'abord ton état complet ; `revert` le restaure. `status` affiche l'état courant.
 
+### `grub/`: thème de démarrage (nécessite sudo)
+- `grub/install-grub-theme.sh` : installe le thème **GRUB « Shadow »** (fond assombri + police JetBrains Mono, palette Tokyonight). Sauvegarde `/etc/default/grub` avant, réversible.
+- `grub/set-plymouth.sh [thème]` : choisit le **splash de démarrage** (Plymouth) parmi ceux installés et reconstruit l'initramfs. `--list` pour voir les thèmes.
+
 ### `claude/stop-hook.json`
 Ce hook Claude Code envoie une notification quand une tâche se termine, et l'îlot l'affiche. Il est **fusionné** dans `~/.claude/settings.json`, sans écraser le reste du fichier.
 
