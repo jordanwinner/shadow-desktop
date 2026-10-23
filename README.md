@@ -61,6 +61,7 @@ shadow keycast on|off|toggle  # touches à l'écran
 shadow todo add "ma tâche"    # to-do de l'îlot (list / done N / rm N / clear)
 shadow keys install|remove    # raccourcis Super+Shift+W/S/K (réversibles)
 shadow fetch                  # infos système façon Shadow (fastfetch)
+shadow dub en fr              # traduit le son d'un film en direct (Ctrl+C arrête)
 ```
 
 `shadow keys install` ajoute, **sans écraser tes raccourcis existants** : **Super+Shift+W** (fond suivant), **Super+Shift+S** (diaporama on/off), **Super+Shift+K** (touches à l'écran). `shadow keys remove` les retire.
@@ -79,6 +80,18 @@ shadow fetch                  # infos système façon Shadow (fastfetch)
 ### `theme/`: le thème Shadow
 `shadow-theme.sh apply` harmonise tout le bureau (GTK, shell, icônes, curseur, polices, dock) en un dark/hacker cohérent de palette **Tokyonight**, injecte cette palette dans **libadwaita** (Nautilus, Réglages GNOME…) et installe un profil **konsole** assorti. Les couleurs sont centralisées dans `palette.sh`.
 - **Réversible** : `apply` sauvegarde d'abord ton état complet ; `revert` le restaure. `status` affiche l'état courant.
+
+### `dub/`: traducteur audio en direct
+`shadow-dub.py` capture le **son qui sort de l'ordinateur** (un film, une vidéo) via PipeWire, le transcrit avec **faster-whisper**, le traduit avec **translate-shell**, puis :
+- affiche des **sous-titres traduits** en bas de l'écran (overlay de l'îlot) et dans le terminal ;
+- et, en mode `dub`, **re-synthétise la voix** dans la langue cible avec **piper** (doublage, avec un léger décalage — le CPU seul oblige).
+
+```bash
+shadow dub en fr            # film anglais → sous-titres français
+shadow dub fr en both       # français → anglais, sous-titres + voix
+shadow dub off              # arrêter
+```
+Dépendances : `pip install --user faster-whisper piper-tts` + `translate-shell` (apt). Tout tourne en local sauf la traduction texte (translate-shell, en ligne). Choix des langues libre.
 
 ### `grub/`: thème de démarrage (nécessite sudo)
 - `grub/install-grub-theme.sh` : installe le thème **GRUB « Shadow »** (fond assombri + police JetBrains Mono, palette Tokyonight). Sauvegarde `/etc/default/grub` avant, réversible.

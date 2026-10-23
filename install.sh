@@ -197,6 +197,19 @@ if [ "$DO_THEME" = 1 ]; then
     warn "revenir en arrière      :  $DATA_DIR/theme/shadow-theme.sh revert"
 fi
 
+# ---------------------------------------------------------------- traducteur audio
+say "Traducteur audio (sous-titres / doublage en direct)"
+mkdir -p "$DATA_DIR/dub"
+cp "$REPO/dub/shadow-dub.py" "$DATA_DIR/dub/shadow-dub.py"
+chmod +x "$DATA_DIR/dub/shadow-dub.py"
+ok "script installé → $DATA_DIR/dub"
+if python3 -c "import faster_whisper" 2>/dev/null; then
+    ok "faster-whisper déjà présent"
+else
+    warn "pour l'activer :  pip install --user faster-whisper piper-tts"
+    warn "et la traduction :  sudo apt install translate-shell"
+fi
+
 # ---------------------------------------------------------------- commande shadow
 say "Commande shadow"
 mkdir -p "$HOME/.local/bin" "$DATA_DIR/fastfetch"
