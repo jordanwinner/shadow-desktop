@@ -15,13 +15,29 @@ import sys, os, argparse, subprocess, shutil, time, json, re
 SUB_FILE = os.path.expanduser("~/.local/share/shadow-desktop/subtitle.json")
 PID_FILE = os.path.expanduser("~/.local/share/shadow-desktop/dub.pid")
 
-# voix piper par langue (téléchargées au 1er usage dans ~/.local/share/piper)
+# voix piper par langue cible (pour le doublage). Télécharge avec :
+#   python3 -m piper.download_voices <nom>
+# Si la voix manque, le doublage se rabat sur les sous-titres (qui, eux,
+# marchent pour TOUTES les langues que Whisper + translate-shell gèrent).
 PIPER_VOICE = {
     "fr": "fr_FR-siwis-medium",
     "en": "en_US-lessac-medium",
-    "es": "es_ES-sharvard-medium",
+    "es": "es_ES-davefx-medium",
     "de": "de_DE-thorsten-medium",
+    "it": "it_IT-paola-medium",
+    "pt": "pt_BR-faber-medium",
+    "nl": "nl_NL-mls-medium",
+    "ru": "ru_RU-dmitri-medium",
+    "pl": "pl_PL-darkman-medium",
+    "zh": "zh_CN-huayan-medium",
+    "uk": "uk_UA-ukrainian_tts-medium",
+    "tr": "tr_TR-dfki-medium",
+    "ar": "ar_JO-kareem-medium",
+    "ca": "ca_ES-upc_ona-medium",
 }
+
+# quelques codes diffèrent entre Whisper et translate-shell
+TRANS_CODE = {"zh": "zh-CN", "pt": "pt-BR"}
 
 
 def log(*a):
@@ -55,8 +71,11 @@ def write_subtitle(src_text, tr_text, src, tgt):
 def translate(text, src, tgt):
     if not text:
         return ""
+    t = TRANS_CODE.get(tgt, tgt)
+    s = TRANS_CODE.get(src, src)
+    pair = f":{t}" if src == "auto" else f"{s}:{t}"   # ":fr" = détection auto → fr
     try:
-        r = subprocess.run(["trans", "-b", "-no-autocorrect", f"{src}:{tgt}", text],
+        r = subprocess.run(["trans", "-b", "-no-autocorrect", pair, text],
                            capture_output=True, text=True, timeout=15)
         out = r.stdout.strip()
         return out or text
@@ -71,16 +90,24 @@ class Dubber:
         self.voice = PIPER_VOICE.get(tgt)
         self.model = None
         if self.voice:
-            dirs = [os.path.expanduser("~/.local/share/piper"),
+            fn = self.voice + ".onnx"
+            # dossiers dédiés : recherche récursive (petits) ; sinon non-récursif
+            deep = [os.path.expanduser("~/.local/share/shadow-desktop/dub/voices"),
+                    os.path.expanduser("~/.local/share/piper"),
                     os.path.expanduser("~/.local/share/piper-voices"),
-                    os.path.expanduser("~/.cache/piper"),
-                    os.path.expanduser("~/.local/share/shadow-desktop/dub/voices"),
-                    os.path.expanduser("~")]
-            for d in dirs:
-                hits = glob.glob(os.path.join(d, "**", self.voice + ".onnx"), recursive=True)
+                    os.path.expanduser("~/.cache/piper")]
+            flat = [os.getcwd(), os.path.expanduser("~")]
+            for d in deep:
+                hits = glob.glob(os.path.join(d, "**", fn), recursive=True)
                 if hits:
                     self.model = hits[0]
                     break
+            if not self.model:
+                for d in flat:
+                    p = os.path.join(d, fn)
+                    if os.path.exists(p):
+                        self.model = p
+                        break
         self.piper = shutil.which("piper") or os.path.expanduser("~/.local/bin/piper")
         self.player = shutil.which("pw-play") or shutil.which("paplay") or shutil.which("aplay")
         self.ok = bool(self.model) and os.path.exists(self.piper) and bool(self.player)
@@ -150,7 +177,8 @@ def main():
             window = bytes(buf[:need])
             del buf[:need]
             audio = np.frombuffer(window, np.int16).astype(np.float32) / 32768.0
-            segs, _ = model.transcribe(audio, language=args.src, vad_filter=True,
+            lang = None if args.src == "auto" else args.src
+            segs, _ = model.transcribe(audio, language=lang, vad_filter=True,
                                        beam_size=1, no_speech_threshold=0.5)
             text = " ".join(s.text for s in segs).strip()
             text = re.sub(r"\s+", " ", text)
