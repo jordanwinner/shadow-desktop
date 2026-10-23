@@ -67,6 +67,18 @@ export default class DynamicIslandPrefs extends ExtensionPreferences {
         settings.bind('keycast-timeout', kcTo, 'value', 0);
         kc.add(kcTo);
 
+        // ---- Groupe Claude Code ----
+        const cc = new Adw.PreferencesGroup({title: 'Claude Code',
+            description: 'L\'îlot affiche l\'activité de l\'agent et peut gérer ses permissions.'});
+        page.add(cc);
+        const appr = new Adw.SwitchRow({title: 'Approuver les actions depuis l\'îlot',
+            subtitle: 'Autoriser/Refuser Bash, Edit, Write… depuis un bandeau (sinon, flux terminal normal)'});
+        settings.bind('island-approvals', appr, 'active', 0);
+        cc.add(appr);
+        const snd = new Adw.SwitchRow({title: 'Sons', subtitle: 'Un son quand une tâche finit ou demande une permission'});
+        settings.bind('sounds', snd, 'active', 0);
+        cc.add(snd);
+
         // ---- Groupe Minuteur (Pomodoro) ----
         const pomo = new Adw.PreferencesGroup({title: 'Minuteur (Pomodoro)',
             description: 'Carte « Focus » du carrousel : session de concentration puis pause.'});

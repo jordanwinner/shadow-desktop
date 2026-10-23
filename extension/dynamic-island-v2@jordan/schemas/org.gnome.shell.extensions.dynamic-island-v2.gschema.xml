@@ -101,6 +101,14 @@
       <default>true</default>
       <summary>Afficher les paroles synchronisées dans la carte média</summary>
     </key>
+    <key name="island-approvals" type="b">
+      <default>false</default>
+      <summary>Autoriser/refuser les actions de Claude Code depuis l'îlot</summary>
+    </key>
+    <key name="sounds" type="b">
+      <default>false</default>
+      <summary>Jouer un son aux évènements Claude Code</summary>
+    </key>
     <key name="water-reminder" type="b">
       <default>false</default>
       <summary>Rappel périodique de boire de l'eau</summary>

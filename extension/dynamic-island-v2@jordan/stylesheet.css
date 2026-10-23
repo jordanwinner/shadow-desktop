@@ -257,6 +257,25 @@
 .di-todo-text { color: #e6edf7; font-size: 12px; }
 .di-todo-text.done { color: rgba(255, 255, 255, 0.4); }
 
+/* --- demande d'approbation Claude Code (Allow/Deny) --- */
+.di-appr {
+    spacing: 8px;
+    background-color: rgba(16, 18, 27, 0.93);
+    border: 1px solid rgba(224, 175, 104, 0.55);
+    border-radius: 16px;
+    padding: 12px 14px;
+    box-shadow: 0 10px 30px 4px rgba(0, 0, 0, 0.5);
+}
+.di-appr-head { spacing: 8px; }
+.di-appr-title { font-weight: 800; color: #e0af68; font-size: 13px; }
+.di-appr-act { color: #e6edf7; font-size: 12px; font-weight: 600; }
+.di-appr-btns { spacing: 8px; padding-top: 2px; }
+.di-appr-btn { border-radius: 10px; padding: 7px 0; font-weight: 800; font-size: 12px; }
+.di-appr-btn.allow { background-color: rgba(158, 206, 106, 0.9); color: #10121b; }
+.di-appr-btn.allow:hover { background-color: #9ece6a; }
+.di-appr-btn.deny { background-color: rgba(247, 118, 142, 0.85); color: #10121b; }
+.di-appr-btn.deny:hover { background-color: #f7768e; }
+
 /* --- carte Claude Code (agent en direct) --- */
 .di-cc { spacing: 6px; padding: 4px 10px; }
 .di-cc-head { spacing: 8px; }

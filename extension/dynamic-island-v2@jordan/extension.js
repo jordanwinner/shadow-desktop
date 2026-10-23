@@ -153,6 +153,12 @@ export default class DynamicIslandV2 extends Extension {
         this._onClaudeStatus();
         this._subPath = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'share', 'shadow-desktop', 'subtitle.json']);
         this._subSetupMonitor();
+        const sd = [GLib.get_home_dir(), '.local', 'share', 'shadow-desktop'];
+        this._apprPath = GLib.build_filenamev([...sd, 'permission-request.json']);
+        this._apprRespPath = GLib.build_filenamev([...sd, 'permission-response.json']);
+        this._flagPath = GLib.build_filenamev([...sd, 'approvals.flag']);
+        this._apprSetupMonitor();
+        this._heartTick = 0;
         this._startWater();
         this._applyLook();
         this._settingsId = this._settings.connect('changed', (_s, key) => {
@@ -161,6 +167,10 @@ export default class DynamicIslandV2 extends Extension {
             if (key === 'quote-interval') this._startQuoteTimer();
             if (key === 'auto-hide' || key === 'expand-mode') this._wake();
             if (key === 'keycast') this._keycastApply();
+            if (key === 'island-approvals') {
+                if (this._settings.get_boolean('island-approvals')) this._touchFlag();
+                else try { GLib.unlink(this._flagPath); } catch (_e) {}
+            }
             if (key === 'water-reminder' || key === 'water-interval') this._startWater();
             if (key === 'lyrics') {
                 this._lyrics = null; this._lyricsFor = null;
@@ -186,6 +196,8 @@ export default class DynamicIslandV2 extends Extension {
         this._keycastStop();
         this._ccCleanup();
         this._subCleanup();
+        this._apprCleanup();
+        try { GLib.unlink(this._flagPath); } catch (_e) {}
         for (const id of ['_tickId', '_eqId', '_quoteId', '_flashId', '_weatherId', '_hoverId', '_statsId', '_pomoId', '_waterId']) {
             if (this[id]) { GLib.source_remove(this[id]); this[id] = 0; }
         }
@@ -352,6 +364,9 @@ export default class DynamicIslandV2 extends Extension {
         this._miLyrics = new PopupMenu.PopupSwitchMenuItem('🎤  Paroles synchronisées', false);
         this._miLyrics.connect('toggled', (_i, on) => this._settings.set_boolean('lyrics', on));
         this._menu.addMenuItem(this._miLyrics);
+        this._miAppr = new PopupMenu.PopupSwitchMenuItem('🤖  Approuver Claude Code depuis l\'îlot', false);
+        this._miAppr.connect('toggled', (_i, on) => this._settings.set_boolean('island-approvals', on));
+        this._menu.addMenuItem(this._miAppr);
         const notifs = new PopupMenu.PopupMenuItem('🔔  Notifications');
         notifs.connect('activate', () => this._togglePanel());
         this._menu.addMenuItem(notifs);
@@ -404,6 +419,7 @@ export default class DynamicIslandV2 extends Extension {
         this._miClick.setToggleState(this._clickMode());
         this._miKeycast.setToggleState(this._settings.get_boolean('keycast'));
         this._miLyrics.setToggleState(this._settings.get_boolean('lyrics'));
+        this._miAppr.setToggleState(this._settings.get_boolean('island-approvals'));
     }
 
     _clickMode() { return this._settings.get_string('expand-mode') === 'click'; }
@@ -1057,6 +1073,10 @@ export default class DynamicIslandV2 extends Extension {
         try { d = JSON.parse(raw); } catch (_e) { return; }
         const prev = this._cc;
         this._cc = d;
+        if (!prev || prev.state !== d.state) {
+            if (d.state === 'done') this._playSound('complete');
+            else if (d.state === 'waiting') this._playSound('message');
+        }
         if (d.state === 'waiting' && (!prev || prev.state !== 'waiting'))
             this._flash({app: '🤖 Claude Code', title: d.msg || 'En attente de ta permission', iconName: 'dialog-question-symbolic'});
         if (this._state === 'exp' && this._viewName() === 'claude') { this._expKey = null; this._refresh(true); }
@@ -1093,7 +1113,10 @@ export default class DynamicIslandV2 extends Extension {
         col.add_child(head);
         col.add_child(new St.Label({text: d.project ? `Projet · ${d.project}` : 'Aucune session active', style_class: 'di-cc-proj'}));
         let action = '';
-        if (d.state === 'running' && d.tool) action = `▸ ${d.tool}${d.detail ? ' · ' + d.detail : ''}`;
+        if (d.state === 'running' && d.tool) {
+            action = `▸ ${d.tool}${d.detail ? ' · ' + d.detail : ''}`;
+            if (d.added || d.removed) action += `   +${d.added} −${d.removed}`;
+        }
         else if (d.state === 'thinking' && d.prompt) action = `« ${this._clip(d.prompt, 38)} »`;
         else if (d.state === 'waiting') action = `⏳ ${this._clip(d.msg || 'en attente', 38)}`;
         else if (d.state === 'done') action = '✓ tâche terminée';
@@ -1182,6 +1205,99 @@ export default class DynamicIslandV2 extends Extension {
         if (this._subHideId) { GLib.source_remove(this._subHideId); this._subHideId = 0; }
         if (this._subMon) { try { this._subMon.disconnect(this._subMonId); this._subMon.cancel(); } catch (_e) {} this._subMon = null; }
         if (this._subRow) { Main.layoutManager.removeChrome(this._subRow); this._subRow.destroy(); this._subRow = null; this._subBox = null; }
+    }
+
+    // ================= APPROBATIONS CLAUDE CODE (Allow/Deny depuis l'îlot) =================
+    _touchFlag() {
+        try {
+            const f = Gio.File.new_for_path(this._flagPath);
+            f.replace_contents(new TextEncoder().encode(String(Date.now())), null, false,
+                Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+        } catch (_e) {}
+    }
+
+    _playSound(name) {
+        if (!this._settings || !this._settings.get_boolean('sounds')) return;
+        try {
+            const p = `/usr/share/sounds/freedesktop/stereo/${name}.oga`;
+            if (GLib.file_test(p, GLib.FileTest.EXISTS))
+                Gio.Subprocess.new(['pw-play', p], Gio.SubprocessFlags.STDERR_SILENCE | Gio.SubprocessFlags.STDOUT_SILENCE);
+        } catch (_e) {}
+    }
+
+    _apprSetupMonitor() {
+        try {
+            const f = Gio.File.new_for_path(this._apprPath);
+            this._apprMon = f.monitor_file(Gio.FileMonitorFlags.NONE, null);
+            this._apprMonId = this._apprMon.connect('changed', () => {
+                if (this._apprDeb) GLib.source_remove(this._apprDeb);
+                this._apprDeb = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 60, () => {
+                    this._apprDeb = 0; this._onApprRequest(); return GLib.SOURCE_REMOVE;
+                });
+            });
+        } catch (_e) {}
+    }
+
+    _onApprRequest() {
+        const raw = this._read(this._apprPath);
+        if (!raw) return;
+        let d;
+        try { d = JSON.parse(raw); } catch (_e) { return; }
+        if (!d || !d.id || d.id === this._apprLast) return;
+        if (Date.now() / 1000 - d.ts > 26) return;
+        this._apprLast = d.id;
+        this._playSound('message');
+        this._apprShow(d);
+    }
+
+    _apprShow(d) {
+        this._apprHideNow();
+        const m = Main.layoutManager.primaryMonitor;
+        this._apprRow = new St.BoxLayout({style_class: 'di-appr', vertical: true});
+        const line1 = new St.BoxLayout({style_class: 'di-appr-head'});
+        line1.add_child(new St.Label({text: '🤖 Claude Code demande', style_class: 'di-appr-title', x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
+        if (d.project) line1.add_child(new St.Label({text: d.project, style_class: 'di-cc-tag', y_align: Clutter.ActorAlign.CENTER}));
+        this._apprRow.add_child(line1);
+        let act = `${d.tool}${d.detail ? ' · ' + d.detail : ''}`;
+        if (d.added || d.removed) act += `    +${d.added} −${d.removed}`;
+        this._apprRow.add_child(new St.Label({text: act, style_class: 'di-appr-act'}));
+        const btns = new St.BoxLayout({style_class: 'di-appr-btns'});
+        const deny = new St.Button({style_class: 'di-appr-btn deny', label: '✕ Refuser', x_expand: true});
+        const allow = new St.Button({style_class: 'di-appr-btn allow', label: '✓ Autoriser', x_expand: true});
+        deny.connect('clicked', () => this._apprDecide(d.id, 'deny'));
+        allow.connect('clicked', () => this._apprDecide(d.id, 'allow'));
+        btns.add_child(deny); btns.add_child(allow);
+        this._apprRow.add_child(btns);
+        Main.layoutManager.addChrome(this._apprRow, {affectsStruts: false, trackFullscreen: false});
+        const w = 380;
+        this._apprRow.set_width(w);
+        this._apprRow.set_position(m.x + Math.round((m.width - w) / 2), m.y + 72);
+        this._apprRow.opacity = 0;
+        this._apprRow.ease({opacity: 255, duration: 180});
+        this._apprTimeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 26000, () => {
+            this._apprTimeout = 0; this._apprHideNow(); return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _apprDecide(id, decision) {
+        try {
+            const f = Gio.File.new_for_path(this._apprRespPath);
+            f.replace_contents(new TextEncoder().encode(JSON.stringify({id, decision})), null, false,
+                Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+        } catch (_e) {}
+        this._playSound(decision === 'allow' ? 'complete' : 'bell');
+        this._apprHideNow();
+    }
+
+    _apprHideNow() {
+        if (this._apprTimeout) { GLib.source_remove(this._apprTimeout); this._apprTimeout = 0; }
+        if (this._apprRow) { Main.layoutManager.removeChrome(this._apprRow); this._apprRow.destroy(); this._apprRow = null; }
+    }
+
+    _apprCleanup() {
+        if (this._apprDeb) { GLib.source_remove(this._apprDeb); this._apprDeb = 0; }
+        if (this._apprMon) { try { this._apprMon.disconnect(this._apprMonId); this._apprMon.cancel(); } catch (_e) {} this._apprMon = null; }
+        this._apprHideNow();
     }
 
     _fmtRate(bps) {
@@ -1795,7 +1911,9 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     _tick() {
-        if (!this._island || this._flashId) return;
+        if (!this._island) return;
+        if (this._settings && this._settings.get_boolean('island-approvals') && (this._heartTick++ % 5) === 0) this._touchFlag();
+        if (this._flashId) return;
         let chosen = null, meta = null, playing = false;
         for (const name of this._players()) {
             const st = this._get(name, 'PlaybackStatus');
