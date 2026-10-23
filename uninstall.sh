@@ -18,11 +18,19 @@ rm -f "$HOME/.config/systemd/user/slideshow.timer" "$HOME/.config/systemd/user/s
 systemctl --user daemon-reload 2>/dev/null || true
 echo "✓ diaporama désactivé (images laissées dans ~/Images/Wallpapers)"
 
+# raccourcis clavier Shadow
+if [ -x "$HOME/.local/bin/shadow" ]; then "$HOME/.local/bin/shadow" keys remove >/dev/null 2>&1 || true; fi
+echo "✓ raccourcis clavier retirés"
+
+# commande shadow
+rm -f "$HOME/.local/bin/shadow"
+echo "✓ commande 'shadow' retirée de ~/.local/bin"
+
 # thème Shadow : propose de revenir à l'état sauvegardé
 THEME_SH="$HOME/.local/share/shadow-desktop/theme/shadow-theme.sh"
 if [ -x "$THEME_SH" ] && [ -f "$HOME/.local/share/shadow-desktop/theme-backup/latest" ]; then
     echo "→ pour restaurer ton apparence d'avant le thème : $THEME_SH revert"
 fi
 
-echo "✓ scripts (fonds, keycast, thème) laissés dans ~/.local/share/shadow-desktop"
+echo "✓ scripts (fonds, keycast, thème, fetch) laissés dans ~/.local/share/shadow-desktop"
 echo "Pour réactiver les graphes du haut : gnome-extensions enable system-monitor-next@paradoxxx.zero.gmail.com"

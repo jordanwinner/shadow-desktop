@@ -33,7 +33,7 @@ Options :
   - heure + météo (Open-Meteo, sans clé, Cotonou par défaut)
   - heure + paroles anime
   - ressources CPU / GPU / RAM / température / batterie
-- **Au survol**, un carrousel : calendrier, météo détaillée, lecteur MPRIS (barre de progression cliquable), système (jauges, réseau, temps depuis l'allumage).
+- **Au survol**, un carrousel : calendrier, météo détaillée, lecteur MPRIS (barre de progression cliquable), système (jauges, réseau, temps depuis l'allumage), et **Contrôles** (volume, luminosité, fond d'écran suivant / téléchargement / diaporama).
 - **Notifications** : elles s'affichent brièvement dans l'îlot, avec un badge et un panneau d'actions.
 - **Alertes** : surchauffe à 95 °C ou plus, batterie à 15 % puis 5 %.
 - **Clic droit** : mode de repos, masquer, épingler, déployer au clic, **afficher les touches à l'écran**, transparence, thème, réglages.
@@ -46,6 +46,21 @@ Clic molette : passe au mode de repos suivant. Molette : change de vue, de piste
 `@HOME@` et `@NET_IF@` sont remplacés au moment de l'installation.
 
 > Les barres de `scripts/bars.lua` sont placées en pixels pour l'échelle d'affichage de shadow. Sur un autre écran, ajuste `BARS` (position y) et `BAR_X`.
+
+### `bin/shadow`: la commande unique
+Pilote tout le setup sans sudo (installée dans `~/.local/bin`) :
+```bash
+shadow status                 # état de tout (thème, fonds, keycast, raccourcis)
+shadow theme apply|revert     # thème Shadow (réversible)
+shadow wall next auto         # fond adapté à l'heure (anime le jour, hacker la nuit)
+shadow wall dl both 20        # télécharge 20 fonds par thème
+shadow wall slideshow toggle  # diaporama on/off
+shadow keycast on|off|toggle  # touches à l'écran
+shadow keys install|remove    # raccourcis Super+Shift+W/S/K (réversibles)
+shadow fetch                  # infos système façon Shadow (fastfetch)
+```
+
+`shadow keys install` ajoute, **sans écraser tes raccourcis existants** : **Super+Shift+W** (fond suivant), **Super+Shift+S** (diaporama on/off), **Super+Shift+K** (touches à l'écran). `shadow keys remove` les retire.
 
 ### `keycast/`: l'afficheur de touches
 `keycast-daemon.py` lit directement `/dev/input` (aucune dépendance Python) et imprime chaque appui / raccourci. L'îlot le lance et affiche les touches en **pastilles au bas de l'écran**, qui s'estompent après ~1,5 s — pratique pour les démos, le screencast et l'apprentissage des raccourcis.

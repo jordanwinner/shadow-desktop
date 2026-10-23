@@ -50,6 +50,20 @@ export default class DynamicIslandPrefs extends ExtensionPreferences {
         settings.bind('alerts', alerts, 'active', 0);
         behave.add(alerts);
 
+        // ---- Groupe Keycast ----
+        const kc = new Adw.PreferencesGroup({title: 'Touches à l\'écran (keycast)',
+            description: 'Affiche les touches pressées en pastilles au bas de l\'écran. Nécessite d\'être dans le groupe « input ».'});
+        page.add(kc);
+        const kcOn = new Adw.SwitchRow({title: 'Afficher les touches', subtitle: 'Pratique pour les démos et le screencast'});
+        settings.bind('keycast', kcOn, 'active', 0);
+        kc.add(kcOn);
+        const kcTo = new Adw.SpinRow({
+            title: 'Durée d\'affichage', subtitle: 'Millisecondes avant qu\'une touche s\'estompe',
+            adjustment: new Gtk.Adjustment({lower: 600, upper: 4000, step_increment: 100, page_increment: 500}),
+        });
+        settings.bind('keycast-timeout', kcTo, 'value', 0);
+        kc.add(kcTo);
+
         // ---- Page Meteo ----
         const wpage = new Adw.PreferencesPage({title: 'Météo', icon_name: 'weather-few-clouds-symbolic'});
         window.add(wpage);

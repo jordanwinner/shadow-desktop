@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 # Choisit un fond d'écran au hasard et l'applique (clair + sombre + écran de verrouillage).
-# usage : wallpaper-next.sh [anime|hacker|all]   (défaut : all)
+# usage : wallpaper-next.sh [anime|hacker|all|auto]   (défaut : all)
+#   auto = anime en journée (7 h–19 h), hacker la nuit
 set -euo pipefail
 DEST="${WALLPAPER_DIR:-$HOME/Images/Wallpapers}"
 theme="${1:-all}"
+if [ "$theme" = "auto" ]; then
+  h=$(date +%-H)
+  if [ "$h" -ge 7 ] && [ "$h" -lt 19 ]; then theme="anime"; else theme="hacker"; fi
+  # repli sur « all » si le dossier du thème choisi est vide
+  [ -d "$DEST/$theme" ] && [ -n "$(find "$DEST/$theme" -type f -print -quit 2>/dev/null)" ] || theme="all"
+fi
 case "$theme" in
   anime|hacker) search="$DEST/$theme" ;;
   all|*)        search="$DEST" ;;
