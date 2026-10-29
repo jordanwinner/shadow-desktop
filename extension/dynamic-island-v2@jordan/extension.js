@@ -6,7 +6,16 @@ import Soup from 'gi://Soup?version=3.0';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Config from 'resource:///org/gnome/shell/misc/config.js';
+
+// St.BoxLayout : 'orientation' n'existe qu'a partir de GNOME 48, 'vertical' avant
+const VERT = parseInt(Config.PACKAGE_VERSION) >= 48 ? {orientation: Clutter.Orientation.VERTICAL} : {vertical: true};
+
+// GdkPixbuf : optionnel (couleurs de pochette). Un echec d'import ne doit jamais empecher le chargement.
+let GdkPixbuf = null;
+try { GdkPixbuf = (await import('gi://GdkPixbuf')).default; } catch (_e) { GdkPixbuf = null; }
 
 const MPRIS_PREFIX = 'org.mpris.MediaPlayer2.';
 const PLAYER_IFACE = 'org.mpris.MediaPlayer2.Player';
@@ -16,7 +25,26 @@ const PAD_X = 16;           // padding horizontal de la pastille (x2) + bordure
 const MAX_W = 560;
 const H_IDLE = 30, H_MEDIA = 34, H_NOTIF = 56;
 // taille de la carte deployee (survol) par vue
-const EXP_SIZE = {calendar: [356, 132], weather: [384, 112], media: [404, 150], system: [392, 124], controls: [412, 182], focus: [360, 150], todo: [384, 176], claude: [404, 158]};
+const EXP_SIZE = {home: [492, 150], calendar: [404, 140], weather: [404, 124], media: [420, 160], system: [420, 132], controls: [420, 186], focus: [404, 156], todo: [404, 180], claude: [420, 160], shelf: [420, 180]};
+// barre de navigation sous la carte : [vue, icone symbolique | glyphe, libelle]
+const NAV = {
+    home: ['go-home-symbolic', 'Accueil'], media: ['audio-x-generic-symbolic', 'Musique'],
+    calendar: ['x-office-calendar-symbolic', 'Calendrier'], weather: ['weather-few-clouds-symbolic', 'Météo'],
+    system: ['computer-symbolic', 'Système'], controls: ['emblem-system-symbolic', 'Contrôles'],
+    focus: ['alarm-symbolic', 'Focus'], todo: ['checkbox-checked-symbolic', 'À faire'],
+    shelf: ['folder-symbolic', 'Étagère'], claude: ['✳', 'Claude'],
+};
+// tuiles de l'accueil : degrades [haut, bas] facon TwoCode
+const TILE = {
+    idle: null,
+    run: [[234, 108, 42], [96, 38, 22]],
+    wait: [[245, 170, 40], [110, 64, 14]],
+    blue: [[46, 120, 250], [20, 44, 120]],
+    green: [[40, 190, 110], [14, 80, 48]],
+    music: [[220, 40, 90], [70, 12, 36]],
+    focus: [[150, 70, 240], [52, 20, 104]],
+    focusRun: [[200, 80, 240], [80, 20, 120]],
+};
 
 // ressources : [cle, etiquette, couleur]
 const GAUGES = [
@@ -43,6 +71,17 @@ const OPACITIES = [100, 85, 70, 55];
 const H_HIDDEN = 6, W_HIDDEN = 72;
 const HOVER_IN_MS = 200, HOVER_OUT_MS = 450;
 const PROG_W = 236;
+const DOTS_H = 36;          // hauteur ajoutee sous la carte pour la barre de navigation
+const SHELF_MAX = 50;
+
+// halo Claude Code : [r, g, b]
+const HALO_COL = {
+    orange: [255, 140, 40], violet: [168, 85, 247], amber: [255, 191, 36],
+    blue: [64, 156, 255], green: [52, 211, 100],
+};
+const HALO_STALE_S = 180;
+// pave tactile : defilement « smooth », cumul de delta avant de changer de page
+const SCROLL_STEP = 1.2;
 
 const MONTHS = ['JANV', 'FEVR', 'MARS', 'AVR', 'MAI', 'JUIN', 'JUIL', 'AOUT', 'SEPT', 'OCT', 'NOV', 'DEC'];
 const DAYS = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
@@ -137,15 +176,27 @@ export default class DynamicIslandV2 extends Extension {
         this._lyrics = null;
         this._lyricsFor = null;
         this._subLast = 0;
+        this._haloMode = 'none';
+        this._haloGen = 0;
+        this._ccSeen = true;
+        this._activity = new Set();
+        this._lookKey = '';
+        this._artCache = new Map();
+        this._artBusy = new Set();
+        this._shelf = [];
+        this._shelfUi = null;
+        this._shelfMsg = '';
         this._findSensors();
+        this._shelfLoad();
 
         this._buildIsland();
         this._buildMenu();
 
         // ---- Panneau (clic gauche) ----
-        this._panel = new St.BoxLayout({style_class: 'di-panel', vertical: true, reactive: true});
+        this._panel = new St.BoxLayout({style_class: 'di-panel', ...VERT, reactive: true});
         this._panel.hide();
-        Main.layoutManager.addChrome(this._panel, {affectsStruts: false, trackFullscreen: true});
+        // pas de trackFullscreen : le shell rendrait le panneau visible dans la vue d'ensemble (Super / Alt+Tab)
+        Main.layoutManager.addChrome(this._panel, {affectsStruts: false, trackFullscreen: false});
 
         this._connectNotifs();
         this._ccPath = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'share', 'shadow-desktop', 'claude-status.json']);
@@ -172,6 +223,10 @@ export default class DynamicIslandV2 extends Extension {
                 else try { GLib.unlink(this._flagPath); } catch (_e) {}
             }
             if (key === 'water-reminder' || key === 'water-interval') this._startWater();
+            if (key === 'claude-halo') this._haloUpdate();
+            if (key === 'dev-view') this._devView();
+            if (key === 'art-colors') { this._syncArtLook(); this._applyArtAccent(); }
+            if (key === 'card-glow' && !this._settings.get_boolean('card-glow')) this._clearGlow();
             if (key === 'lyrics') {
                 this._lyrics = null; this._lyricsFor = null;
                 if (this._settings.get_boolean('lyrics') && this._isMedia && this._track)
@@ -190,15 +245,64 @@ export default class DynamicIslandV2 extends Extension {
         this._sample();
         this._statsId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, STATS_EVERY_MS, () => { this._sample(); return GLib.SOURCE_CONTINUE; });
         this._keycastApply();
+        this._devCssWatch();
+        this._devView();
+    }
+
+    // ================= DEVELOPPEMENT =================
+    // stylesheet.css recharge a chaud (pas besoin de se reconnecter pour le style)
+    _devCssWatch() {
+        try {
+            const file = this.dir.get_child('stylesheet.css');
+            this._cssMon = file.monitor_file(Gio.FileMonitorFlags.NONE, null);
+            this._cssMonId = this._cssMon.connect('changed', () => {
+                if (this._cssDeb) GLib.source_remove(this._cssDeb);
+                this._cssDeb = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
+                    this._cssDeb = 0;
+                    try {
+                        const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
+                        theme.unload_stylesheet(file);
+                        theme.load_stylesheet(file);
+                    } catch (e) { console.warn(`[dynamic-island] rechargement CSS : ${e}`); }
+                    return GLib.SOURCE_REMOVE;
+                });
+            });
+        } catch (_e) {}
+    }
+
+    _devCssCleanup() {
+        if (this._cssDeb) { GLib.source_remove(this._cssDeb); this._cssDeb = 0; }
+        if (this._cssMon) { try { this._cssMon.disconnect(this._cssMonId); this._cssMon.cancel(); } catch (_e) {} this._cssMon = null; }
+    }
+
+    // gsettings set ... dev-view <vue> : garde l'ilot ouvert sur une vue (captures d'ecran)
+    _devView() {
+        if (!this._island || !this._settings) return;
+        const v = this._settings.get_string('dev-view');
+        if (!v) {
+            if (this._devPinned) { this._devPinned = false; this._pinned = false; this._setExpanded(this._island.hover, true); }
+            return;
+        }
+        this._devPinned = true;
+        this._pinned = true;
+        this._setExpanded(true, true);
+        const i = this._views().indexOf(v);
+        if (i >= 0) this._view = i;
+        this._expKey = null;
+        this._refresh(true);
     }
 
     disable() {
+        this._devCssCleanup();
+        this._haloCleanup();
+        this._glowCleanup();
+        this._volCleanup();
         this._keycastStop();
         this._ccCleanup();
         this._subCleanup();
         this._apprCleanup();
         try { GLib.unlink(this._flagPath); } catch (_e) {}
-        for (const id of ['_tickId', '_eqId', '_quoteId', '_flashId', '_weatherId', '_hoverId', '_statsId', '_pomoId', '_waterId']) {
+        for (const id of ['_tickId', '_eqId', '_quoteId', '_flashId', '_weatherId', '_hoverId', '_statsId', '_pomoId', '_waterId', '_dotHoverId', '_shelfMsgId']) {
             if (this[id]) { GLib.source_remove(this[id]); this[id] = 0; }
         }
         if (this._cancel) { this._cancel.cancel(); this._cancel = null; }
@@ -214,6 +318,7 @@ export default class DynamicIslandV2 extends Extension {
         if (this._menu) { this._menu.destroy(); this._menu = null; }
         if (this._panel) { Main.layoutManager.removeChrome(this._panel); this._panel.destroy(); this._panel = null; }
         if (this._island) { Main.layoutManager.removeChrome(this._island); this._island.destroy(); this._island = null; }
+        this._shelfUi = null; this._artCache = null; this._artBusy = null; this._activity = null;
         this._settings = null; this._bus = null; this._current = null; this._notifs = []; this._mc = null; this._sc = null;
         this._ctl = null; this._ctlSlide = null;
     }
@@ -259,7 +364,9 @@ export default class DynamicIslandV2 extends Extension {
             return g;
         });
         this._badge = new St.Label({style_class: 'di-badge', y_align: Clutter.ActorAlign.CENTER});
-        for (const w of [this._clock, this._sep, this._wxBox, this._quoteBox, this._mascotBox, this._statsBox, this._badge]) this._idleBox.add_child(w);
+        this._shelfBadge = new St.Label({style_class: 'di-shelf-badge', y_align: Clutter.ActorAlign.CENTER, visible: false});
+        this._shelfBadgeM = new St.Label({style_class: 'di-shelf-badge', y_align: Clutter.ActorAlign.CENTER, visible: false});
+        for (const w of [this._clock, this._sep, this._wxBox, this._quoteBox, this._mascotBox, this._statsBox, this._badge, this._shelfBadge]) this._idleBox.add_child(w);
 
         // --- Vue media compacte : pochette ronde ... visualiseur ---
         this._mediaBox = new St.BoxLayout({style_class: 'di-media', y_align: Clutter.ActorAlign.CENTER});
@@ -273,12 +380,12 @@ export default class DynamicIslandV2 extends Extension {
             this._eq.add_child(b);
             this._bars.push(b);
         }
-        for (const w of [this._art, this._mTitle, this._eq]) this._mediaBox.add_child(w);
+        for (const w of [this._art, this._mTitle, this._shelfBadgeM, this._eq]) this._mediaBox.add_child(w);
 
         // --- Vue notification ---
         this._notifBox = new St.BoxLayout({style_class: 'di-nbox', y_align: Clutter.ActorAlign.CENTER});
         this._nIcon = new St.Icon({style_class: 'di-n-icon', icon_size: 30, y_align: Clutter.ActorAlign.CENTER});
-        const nTxt = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        const nTxt = new St.BoxLayout({...VERT, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         this._nApp = new St.Label({style_class: 'di-n-app'});
         this._nTitle = new St.Label({style_class: 'di-n-title'});
         nTxt.add_child(this._nApp);
@@ -287,33 +394,53 @@ export default class DynamicIslandV2 extends Extension {
         this._notifBox.add_child(nTxt);
 
         // --- Vue deployee (survol) : carte + points de navigation ---
-        this._expBox = new St.BoxLayout({style_class: 'di-exp', x_expand: true, y_expand: true});
+        this._expBox = new St.BoxLayout({style_class: 'di-exp', ...VERT, x_expand: true, y_expand: true});
         this._card = new St.BoxLayout({style_class: 'di-card', x_expand: true, y_expand: true});
-        this._dots = new St.BoxLayout({style_class: 'di-dots', vertical: true, y_align: Clutter.ActorAlign.CENTER});
+        this._dots = new St.BoxLayout({style_class: 'di-nav', x_align: Clutter.ActorAlign.CENTER});
         this._expBox.add_child(this._card);
         this._expBox.add_child(this._dots);
 
         for (const b of [this._idleBox, this._mediaBox, this._notifBox, this._expBox]) { this._island.add_child(b); b.hide(); }
 
+        this._haloBuild();      // doit etre ajoute AVANT l'ilot pour rester derriere lui
         Main.layoutManager.addChrome(this._island, {affectsStruts: false, trackFullscreen: true});
         this._reposition();
+        for (const prop of ['x', 'y', 'width', 'height', 'visible'])
+            this._island.connect(`notify::${prop}`, () => this._haloSync());
 
         this._island.connect('button-press-event', (_a, e) => {
             const btn = e.get_button();
             this._wake();
             if (btn === 3) { this._menu.toggle(); return Clutter.EVENT_STOP; }
             if (btn === 2) { this._toggleIdleMode(); return Clutter.EVENT_STOP; }
-            if (this._clickMode()) this._setExpanded(!this._expanded, true);
-            else this._togglePanel();
+            // ilot ouvert : le clic appartient aux tuiles / boutons / barre de navigation
+            if (this._expanded) return Clutter.EVENT_PROPAGATE;
+            // ilot ferme : un clic l'ouvre (les notifications s'ouvrent seulement via la cloche)
+            this._setExpanded(true, true);
             return Clutter.EVENT_STOP;
         });
         this._island.connect('notify::hover', () => {
-            if (this._island.hover) this._wake();
+            if (this._island.hover) { this._wake(); this._ccMarkSeen(); }
             if (!this._clickMode()) this._onHover();
         });
         this._island.connect('scroll-event', (_a, e) => {
-            const d = e.get_scroll_direction();
+            let d = e.get_scroll_direction();
             this._wake();
+            if (d === Clutter.ScrollDirection.SMOOTH) {
+                // pave tactile / molette haute resolution : on cumule puis on convertit en UP/DOWN
+                let dy = 0;
+                try { [, dy] = e.get_scroll_delta(); } catch (_e) {}
+                const now = GLib.get_monotonic_time();
+                if (now - (this._scrollLast || 0) > 400000) this._scrollAcc = 0;
+                this._scrollLast = now;
+                this._scrollAcc = (this._scrollAcc || 0) + dy;
+                if (Math.abs(this._scrollAcc) < SCROLL_STEP) return Clutter.EVENT_STOP;
+                d = this._scrollAcc > 0 ? Clutter.ScrollDirection.DOWN : Clutter.ScrollDirection.UP;
+                this._scrollAcc = 0;
+                // une page par geste : on ignore la suite du meme glissement
+                if (now - (this._scrollFired || 0) < 450000) return Clutter.EVENT_STOP;
+                this._scrollFired = now;
+            }
             if (this._expanded) {
                 if (d === Clutter.ScrollDirection.UP || d === Clutter.ScrollDirection.DOWN)
                     this._switchView(d === Clutter.ScrollDirection.DOWN ? 1 : -1);
@@ -568,7 +695,16 @@ export default class DynamicIslandV2 extends Extension {
             if (!actor) continue;
             for (const t of Object.keys(THEMES)) actor.remove_style_class_name(`theme-${t}`);
             actor.add_style_class_name(`theme-${id}`);
-            actor.set_style(`background-color: rgba(${r}, ${g}, ${b}, ${a.toFixed(2)});`);
+            let st = `background-color: rgba(${r}, ${g}, ${b}, ${a.toFixed(2)});`;
+            if (actor === this._island && this._lookKey) {
+                // degrade de fond tire de la pochette (carte media deployee)
+                const c = this._lookKey.split(',').map(Number);
+                const mix = k => [r, g, b].map((v, i) => Math.round(v + (c[i] - v) * k)).join(', ');
+                st += ` background-gradient-direction: vertical;` +
+                    ` background-gradient-start: rgba(${mix(0.5)}, ${a.toFixed(2)});` +
+                    ` background-gradient-end: rgba(${mix(0.1)}, ${a.toFixed(2)});`;
+            }
+            actor.set_style(st);
         }
         const s = this._settings.get_double('scale');
         this._island.set_pivot_point(0.5, 0);
@@ -608,6 +744,7 @@ export default class DynamicIslandV2 extends Extension {
         }
         for (const [c] of boxes) this._island.remove_style_class_name(c);
         this._island.add_style_class_name(state);
+        this._haloPaint();
         // masquee = fine barre discrete (reste survolable pour revenir)
         this._island.ease({opacity: state === 'hidden' ? 110 : 255, duration: 300, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
     }
@@ -619,6 +756,7 @@ export default class DynamicIslandV2 extends Extension {
             [w, h] = EXP_SIZE[this._viewName()];
             // la carte média s'agrandit quand des paroles synchronisées sont dispo
             if (this._viewName() === 'media' && this._lyrics && this._lyrics.lines && this._lyrics.lines.length) h += 34;
+            h += DOTS_H;
         }
         else if (this._state === 'notif') [w, h] = [420, H_NOTIF];
         else if (this._state === 'media') [w, h] = [230, H_MEDIA];
@@ -647,6 +785,7 @@ export default class DynamicIslandV2 extends Extension {
         else if (this._isMedia) { this._show('media'); this._renderMedia(); }
         else { this._show('idle'); this._renderIdle(); }
         this._fit();
+        this._syncArtLook();
     }
 
     // ================= CARROUSEL (survol) =================
@@ -663,19 +802,19 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     _setExpanded(on, force = false) {
-        if (!on && !force && (this._pinned || (this._menu && this._menu.isOpen))) return;
+        if (!on && !force && (this._pinned || this._panelOpen || (this._menu && this._menu.isOpen))) return;
         if (on === this._expanded) return;
-        if (on) this._wake();
+        if (on) { this._wake(); this._ccMarkSeen(); }
         this._expanded = on;
-        // musique en cours -> on ouvre directement sur le lecteur
+        // on ouvre toujours sur l'accueil (tuiles Claude / musique / focus)
         if (on) this._view = 0;
         this._expKey = null;
         this._refresh();
     }
 
     _views() {
-        const base = ['calendar', 'weather', 'system', 'controls', 'focus', 'todo', 'claude'];
-        return this._isMedia ? ['media', ...base] : base;
+        const base = ['calendar', 'weather', 'system', 'controls', 'focus', 'todo', 'shelf', 'claude'];
+        return this._isMedia ? ['home', 'media', ...base] : ['home', ...base];
     }
 
     _viewName() {
@@ -688,13 +827,18 @@ export default class DynamicIslandV2 extends Extension {
         if (!this._expanded) return;
         const n = this._views().length;
         this._view = (this._view + step + n) % n;
+        // glissement horizontal dans le sens de la navigation
+        const dir = step > 0 ? 1 : -1;
+        this._renderDots();
+        this._card.remove_all_transitions();
         this._card.ease({
-            opacity: 0, duration: 140, mode: Clutter.AnimationMode.EASE_IN_QUAD,
+            opacity: 0, translation_x: -18 * dir, duration: 110, mode: Clutter.AnimationMode.EASE_IN_QUAD,
             onComplete: () => {
                 if (!this._island) return;
                 this._expKey = null;
                 this._refresh();
-                this._card.ease({opacity: 255, duration: 240, delay: 140, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+                this._card.translation_x = 18 * dir;
+                this._card.ease({opacity: 255, translation_x: 0, duration: 260, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
             },
         });
     }
@@ -704,32 +848,42 @@ export default class DynamicIslandV2 extends Extension {
         const now = new Date();
         const t = this._track || {};
         const w = this._weather;
-        const key = v === 'calendar' ? `cal|${now.toDateString()}`
+        const key = v === 'home' ? `home|${this._isMedia ? `${t.title}|${t.artUrl}` : '-'}`
+            : v === 'calendar' ? `cal|${now.toDateString()}`
             : v === 'weather' ? `wx|${w ? w.stamp : 0}`
             : v === 'system' ? 'sys'
             : v === 'controls' ? 'ctl'
             : v === 'focus' ? 'focus'
             : v === 'todo' ? `todo|${this._settings.get_strv('todos').join('¦')}`
+            : v === 'shelf' ? `shelf|${this._shelf.join('¦')}`
             : v === 'claude' ? `cc|${this._cc ? this._cc.ts + this._cc.state : 'x'}`
             : `md|${t.title}|${t.artist}|${t.artUrl}`;
         if (force || key !== this._expKey) {
             this._expKey = key;
             this._card.destroy_all_children();
+            this._card.remove_style_class_name('new');
+            this._volCleanup();
+            this._shelfUi = null;
             this._mc = null;
             this._sc = null;
             this._ctl = null;
             this._ctlSlide = null;
             this._fc = null;
-            if (v === 'calendar') this._buildCalendar(now);
+            this._hc = null;
+            if (v === 'home') this._buildHomeCard();
+            else if (v === 'calendar') this._buildCalendar(now);
             else if (v === 'weather') this._buildWeatherCard();
             else if (v === 'system') this._buildSystemCard();
             else if (v === 'controls') this._buildControlsCard();
             else if (v === 'focus') this._buildFocusCard();
             else if (v === 'todo') this._buildTodoCard();
+            else if (v === 'shelf') this._buildShelfCard();
             else if (v === 'claude') this._buildClaudeCard();
             else this._buildMediaCard();
             this._renderDots();
+            this._showGlow();
         }
+        if (v === 'home') this._updateHomeCard();
         if (v === 'media') this._updateMediaCard();
         if (v === 'system') this._updateSystemCard();
         if (v === 'controls') this._ctrlRefresh();
@@ -738,7 +892,7 @@ export default class DynamicIslandV2 extends Extension {
 
     // ================= RESSOURCES =================
     _mkGauge(key, tag, color, w, cls) {
-        const box = new St.BoxLayout({style_class: cls, vertical: true, y_align: Clutter.ActorAlign.CENTER});
+        const box = new St.BoxLayout({style_class: cls, ...VERT, y_align: Clutter.ActorAlign.CENTER});
         const row = new St.BoxLayout({style_class: `${cls}-row`});
         const dot = new St.Widget({style_class: `${cls}-dot`, y_align: Clutter.ActorAlign.CENTER});
         dot.set_size(6, 6);
@@ -777,13 +931,13 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     _buildSystemCard() {
-        const col = new St.BoxLayout({style_class: 'di-sys', vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        const col = new St.BoxLayout({style_class: 'di-sys', ...VERT, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         const head = new St.BoxLayout({style_class: 'di-sys-head'});
         head.add_child(new St.Label({text: 'Système', style_class: 'di-sys-title', x_expand: true}));
         const net = new St.Label({style_class: 'di-sys-net'});
         head.add_child(net);
         col.add_child(head);
-        const grid = new St.BoxLayout({style_class: 'di-sys-grid', vertical: true});
+        const grid = new St.BoxLayout({style_class: 'di-sys-grid', ...VERT});
         const gauges = [];
         let row = null;
         GAUGES.forEach(([key, tag, color], i) => {
@@ -793,7 +947,7 @@ export default class DynamicIslandV2 extends Extension {
             gauges.push(g);
         });
         // derniere case : uptime
-        const up = new St.BoxLayout({style_class: 'di-gauge', vertical: true, y_align: Clutter.ActorAlign.CENTER});
+        const up = new St.BoxLayout({style_class: 'di-gauge', ...VERT, y_align: Clutter.ActorAlign.CENTER});
         up.add_child(new St.Label({text: 'ALLUMÉ DEPUIS', style_class: 'di-gauge-tag'}));
         const upVal = new St.Label({style_class: 'di-gauge-val'});
         up.add_child(upVal);
@@ -834,7 +988,7 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     _buildControlsCard() {
-        const col = new St.BoxLayout({style_class: 'di-ctl', vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        const col = new St.BoxLayout({style_class: 'di-ctl', ...VERT, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         col.add_child(new St.Label({text: 'Contrôles', style_class: 'di-sys-title'}));
 
         // --- volume ---
@@ -978,7 +1132,7 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     _buildFocusCard() {
-        const col = new St.BoxLayout({style_class: 'di-focus', vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        const col = new St.BoxLayout({style_class: 'di-focus', ...VERT, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         const tabs = new St.BoxLayout({style_class: 'di-focus-tabs', x_align: Clutter.ActorAlign.CENTER});
         const fBtn = this._mkBtn(null, 'Focus', () => this._pomoSetMode('focus'), 'di-focus-tab');
         const bBtn = this._mkBtn(null, 'Pause', () => this._pomoSetMode('break'), 'di-focus-tab');
@@ -997,6 +1151,7 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     _updateFocusCard() {
+        this._updateHomeCard();
         const fc = this._fc;
         if (!fc) return;
         const r = Math.max(0, this._pomo.remaining);
@@ -1023,7 +1178,7 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     _buildTodoCard() {
-        const col = new St.BoxLayout({style_class: 'di-todo', vertical: true, x_expand: true});
+        const col = new St.BoxLayout({style_class: 'di-todo', ...VERT, x_expand: true});
         const list = this._settings.get_strv('todos');
         const done = list.filter(t => t.startsWith('1|')).length;
         const head = new St.BoxLayout({style_class: 'di-todo-head'});
@@ -1033,7 +1188,7 @@ export default class DynamicIslandV2 extends Extension {
         if (list.length === 0) {
             col.add_child(new St.Label({text: 'Ajoute une tâche :  shadow todo add "…"', style_class: 'di-ctl-note'}));
         } else {
-            const box = new St.BoxLayout({style_class: 'di-todo-list', vertical: true});
+            const box = new St.BoxLayout({style_class: 'di-todo-list', ...VERT});
             list.slice(0, 5).forEach((raw, i) => {
                 const isDone = raw.startsWith('1|');
                 const row = new St.Button({style_class: 'di-todo-row', x_expand: true, can_focus: false});
@@ -1049,6 +1204,209 @@ export default class DynamicIslandV2 extends Extension {
             col.add_child(box);
         }
         this._card.add_child(col);
+    }
+
+    // ================= ETAGERE DE FICHIERS =================
+    // Sous Wayland, un acteur du shell ne recoit pas un glisser-deposer venant de Nautilus :
+    // on passe par le presse-papiers (Ctrl+C dans Nautilus, puis « Coller »).
+    _shelfPath() {
+        return GLib.build_filenamev([GLib.get_home_dir(), '.local', 'share', 'dynamic-island-v2', 'shelf.json']);
+    }
+
+    _uriPath(uri) {
+        try { return Gio.File.new_for_uri(uri).get_path(); } catch (_e) { return null; }
+    }
+
+    _shelfLoad() {
+        this._shelf = [];
+        try {
+            const raw = this._read(this._shelfPath());
+            if (raw) {
+                const d = JSON.parse(raw);
+                const list = Array.isArray(d) ? d : (d && d.items) || [];
+                for (const u of list) {
+                    if (typeof u !== 'string' || !u.startsWith('file://') || this._shelf.includes(u)) continue;
+                    const p = this._uriPath(u);
+                    if (p && GLib.file_test(p, GLib.FileTest.EXISTS)) this._shelf.push(u);   // fichiers disparus ignores
+                }
+                this._shelf.length = Math.min(this._shelf.length, SHELF_MAX);
+            }
+        } catch (_e) {}
+    }
+
+    _shelfSave() {
+        try {
+            const path = this._shelfPath();
+            GLib.mkdir_with_parents(GLib.path_get_dirname(path), 0o755);
+            Gio.File.new_for_path(path).replace_contents(
+                new TextEncoder().encode(JSON.stringify({version: 1, items: this._shelf}, null, 1)),
+                null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+        } catch (_e) {}
+    }
+
+    // retire les fichiers qui n'existent plus ; renvoie true si la liste a change
+    _shelfPrune() {
+        const keep = this._shelf.filter(u => { const p = this._uriPath(u); return p && GLib.file_test(p, GLib.FileTest.EXISTS); });
+        if (keep.length === this._shelf.length) return false;
+        this._shelf = keep;
+        this._shelfSave();
+        this._updateShelfBadge();
+        return true;
+    }
+
+    _updateShelfBadge() {
+        const n = this._shelf ? this._shelf.length : 0;
+        for (const b of [this._shelfBadge, this._shelfBadgeM]) {
+            if (!b) continue;
+            try { b.set_text(n > 0 ? `📎 ${n}` : ''); b.visible = n > 0; } catch (_e) {}
+        }
+    }
+
+    _shelfNote(text) {
+        this._shelfMsg = text;
+        if (this._shelfUi && this._shelfUi.msg) { try { this._shelfUi.msg.set_text(text); } catch (_e) {} }
+        if (this._shelfMsgId) GLib.source_remove(this._shelfMsgId);
+        this._shelfMsgId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 3000, () => {
+            this._shelfMsgId = 0;
+            this._shelfMsg = '';
+            if (this._shelfUi && this._shelfUi.msg) { try { this._shelfUi.msg.set_text(''); } catch (_e) {} }
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _shelfChanged() {
+        this._shelfSave();
+        this._updateShelfBadge();
+        this._expKey = null;
+        if (this._state === 'exp' && this._viewName() === 'shelf') this._refresh(true);
+        else this._renderDots();
+    }
+
+    // extrait des URIs file:// d'un contenu de presse-papiers
+    _shelfParse(text) {
+        const out = [];
+        for (let line of String(text || '').split(/\r?\n/)) {
+            line = line.replace(/\0/g, '').trim();
+            if (!line || line === 'copy' || line === 'cut' || line.startsWith('#')) continue;
+            let uri = null;
+            if (line.startsWith('file://')) uri = line;
+            else if (line.startsWith('/')) { try { uri = Gio.File.new_for_path(line).get_uri(); } catch (_e) {} }
+            if (!uri) continue;
+            const p = this._uriPath(uri);
+            if (p && GLib.file_test(p, GLib.FileTest.EXISTS) && !out.includes(uri)) out.push(uri);
+        }
+        return out;
+    }
+
+    _shelfPaste() {
+        let cb;
+        try { cb = St.Clipboard.get_default(); } catch (_e) { return; }
+        const types = ['x-special/gnome-copied-files', 'text/uri-list', 'text/plain;charset=utf-8'];
+        const next = i => {
+            if (i >= types.length) { this._shelfNote('Aucun fichier dans le presse-papiers'); return; }
+            try {
+                cb.get_content(St.ClipboardType.CLIPBOARD, types[i], (_c, bytes) => {
+                    let text = '';
+                    try { if (bytes && bytes.get_size() > 0) text = new TextDecoder().decode(bytes.get_data()); } catch (_e) {}
+                    const uris = this._shelfParse(text);
+                    if (!uris.length) { next(i + 1); return; }
+                    let added = 0;
+                    for (const u of uris) {
+                        if (this._shelf.includes(u) || this._shelf.length >= SHELF_MAX) continue;
+                        this._shelf.push(u); added++;
+                    }
+                    this._shelfNote(added ? `${added} fichier${added > 1 ? 's' : ''} ajouté${added > 1 ? 's' : ''}` : 'Déjà sur l\'étagère');
+                    this._shelfChanged();
+                });
+            } catch (_e) { next(i + 1); }
+        };
+        next(0);
+    }
+
+    _shelfOpen(uri) {
+        try {
+            let ctx = null;
+            try { ctx = global.create_app_launch_context(0, -1); } catch (_e) {}
+            Gio.AppInfo.launch_default_for_uri(uri, ctx);
+        } catch (_e) { this._shelfNote('Ouverture impossible'); }
+    }
+
+    _shelfReveal(uri) {
+        const fallback = () => {
+            try {
+                const par = Gio.File.new_for_uri(uri).get_parent();
+                if (par) Gio.AppInfo.launch_default_for_uri(par.get_uri(), null);
+            } catch (_e) {}
+        };
+        try {
+            this._bus.call('org.freedesktop.FileManager1', '/org/freedesktop/FileManager1',
+                'org.freedesktop.FileManager1', 'ShowItems', new GLib.Variant('(ass)', [[uri], '']),
+                null, Gio.DBusCallFlags.NONE, 3000, null, (b, res) => {
+                    try { b.call_finish(res); } catch (_e) { fallback(); }
+                });
+        } catch (_e) { fallback(); }
+    }
+
+    // remet le fichier dans le presse-papiers : Ctrl+V dans Nautilus le copie
+    _shelfCopy(uri) {
+        try {
+            const bytes = new GLib.Bytes(new TextEncoder().encode(`copy\n${uri}`));
+            St.Clipboard.get_default().set_content(St.ClipboardType.CLIPBOARD, 'x-special/gnome-copied-files', bytes);
+            this._shelfNote('Copié : Ctrl+V dans Nautilus');
+        } catch (_e) { this._shelfNote('Copie impossible'); }
+    }
+
+    _shelfRemove(uri) {
+        this._shelf = this._shelf.filter(u => u !== uri);
+        this._shelfChanged();
+    }
+
+    _buildShelfCard() {
+        this._shelfPrune();
+        const col = new St.BoxLayout({style_class: 'di-shelf', ...VERT, x_expand: true});
+        const head = new St.BoxLayout({style_class: 'di-shelf-head'});
+        head.add_child(new St.Label({text: `Étagère${this._shelf.length ? ` · ${this._shelf.length}` : ''}`,
+            style_class: 'di-sys-title', y_align: Clutter.ActorAlign.CENTER}));
+        const msg = new St.Label({text: this._shelfMsg || '', style_class: 'di-shelf-msg', x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        head.add_child(msg);
+        head.add_child(this._mkBtn(null, 'Coller', () => this._shelfPaste(), 'di-ctl-wbtn'));
+        if (this._shelf.length)
+            head.add_child(this._mkBtn(null, 'Tout vider', () => { this._shelf = []; this._shelfChanged(); }, 'di-ctl-wbtn'));
+        col.add_child(head);
+
+        if (!this._shelf.length) {
+            col.add_child(new St.Label({text: 'Ctrl+C sur des fichiers dans Nautilus, puis « Coller ».',
+                style_class: 'di-ctl-note', x_expand: true}));
+        } else {
+            const scroll = new St.ScrollView({style_class: 'di-shelf-scroll', y_expand: true});
+            try { scroll.set_policy(St.PolicyType.NEVER, St.PolicyType.AUTOMATIC); } catch (_e) {}
+            const list = new St.BoxLayout({...VERT, style_class: 'di-shelf-list'});
+            if (scroll.set_child) scroll.set_child(list); else scroll.add_actor(list);
+            for (const uri of this._shelf) list.add_child(this._shelfRow(uri));
+            col.add_child(scroll);
+        }
+        this._card.add_child(col);
+        this._shelfUi = {msg};
+    }
+
+    _shelfRow(uri) {
+        const row = new St.BoxLayout({style_class: 'di-shelf-row', x_expand: true});
+        const path = this._uriPath(uri) || '';
+        const name = GLib.path_get_basename(path) || uri;
+        let gicon = null;
+        try {
+            const isDir = GLib.file_test(path, GLib.FileTest.IS_DIR);
+            gicon = Gio.content_type_get_icon(isDir ? 'inode/directory' : Gio.content_type_guess(name, null)[0]);
+        } catch (_e) {}
+        const icon = new St.Icon({icon_size: 20, style_class: 'di-shelf-ico', y_align: Clutter.ActorAlign.CENTER});
+        try { if (gicon) icon.gicon = gicon; else icon.icon_name = 'text-x-generic'; } catch (_e) { icon.icon_name = 'text-x-generic'; }
+        row.add_child(icon);
+        row.add_child(new St.Label({text: this._clip(name, 30), style_class: 'di-shelf-name', x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
+        row.add_child(this._mkBtn('document-open-symbolic', '', () => this._shelfOpen(uri), 'di-shelf-btn'));
+        row.add_child(this._mkBtn('folder-open-symbolic', '', () => this._shelfReveal(uri), 'di-shelf-btn'));
+        row.add_child(this._mkBtn('edit-copy-symbolic', '', () => this._shelfCopy(uri), 'di-shelf-btn'));
+        row.add_child(this._mkBtn('window-close-symbolic', '', () => this._shelfRemove(uri), 'di-shelf-btn'));
+        return row;
     }
 
     // ================= CLAUDE CODE (agent en direct) =================
@@ -1073,6 +1431,17 @@ export default class DynamicIslandV2 extends Extension {
         try { d = JSON.parse(raw); } catch (_e) { return; }
         const prev = this._cc;
         this._cc = d;
+        // debut de la tache en cours (chrono de la tuile Claude)
+        const busy = s => ['running', 'thinking', 'waiting'].includes(s);
+        if (busy(d.state) && (!prev || !busy(prev.state) || !this._ccStart)) this._ccStart = d.ts || Date.now() / 1000;
+        try {
+            if (!prev) this._ccSeen = true;                 // etat deja la au demarrage : pas de halo bleu
+            else if (prev.state !== d.state) {
+                if (d.state === 'done') this._ccSeen = !!(this._island && (this._island.hover || this._expanded));
+                this._markActivity('claude');
+            }
+            this._haloUpdate();
+        } catch (_e) {}
         if (!prev || prev.state !== d.state) {
             if (d.state === 'done') this._playSound('complete');
             else if (d.state === 'waiting') this._playSound('message');
@@ -1080,6 +1449,203 @@ export default class DynamicIslandV2 extends Extension {
         if (d.state === 'waiting' && (!prev || prev.state !== 'waiting'))
             this._flash({app: '🤖 Claude Code', title: d.msg || 'En attente de ta permission', iconName: 'dialog-question-symbolic'});
         if (this._state === 'exp' && this._viewName() === 'claude') { this._expKey = null; this._refresh(true); }
+    }
+
+    // ================= HALO (etat de Claude Code autour de la pastille) =================
+    _haloBuild() {
+        this._haloA = new St.Widget({style_class: 'di-halo', reactive: false, visible: false, opacity: 0});
+        this._haloB = new St.Widget({style_class: 'di-halo', reactive: false, visible: false, opacity: 0});
+        for (const h of [this._haloA, this._haloB])
+            Main.layoutManager.addChrome(h, {affectsStruts: false, trackFullscreen: false});
+    }
+
+    _haloRadius() {
+        const fluent = this._island && this._island.has_style_class_name('theme-fluent');
+        if (this._state === 'exp') return fluent ? 12 : 32;
+        if (this._state === 'notif') return fluent ? 10 : 28;
+        return fluent ? 10 : 999;
+    }
+
+    // couleurs par mode : [couleur A, couleur B | null]
+    _haloColors(mode) {
+        if (mode === 'run') return [HALO_COL.violet, HALO_COL.blue];
+        if (mode === 'wait') return [HALO_COL.amber, null];
+        if (mode === 'doneBlue') return [HALO_COL.blue, null];
+        if (mode === 'doneGreen') return [HALO_COL.green, null];
+        return [null, null];
+    }
+
+    _haloPaint() {
+        if (!this._haloA || !this._haloB) return;
+        try {
+            const [ca, cb] = this._haloColors(this._haloMode);
+            const rad = this._haloRadius();
+            const sty = (c, blur, spread) => (c
+                ? `border-radius: ${rad}px; background-color: rgba(0, 0, 0, 0.01); box-shadow: 0 0 ${blur}px ${spread}px rgba(${c[0]}, ${c[1]}, ${c[2]}, 0.5);`
+                : '');
+            this._haloA.set_style(sty(ca, 10, 1));
+            this._haloB.set_style(sty(cb, 14, 2));
+            this._haloSync();
+        } catch (_e) {}
+    }
+
+    // la pastille s'anime (taille/position/echelle) : le halo la suit
+    _haloSync() {
+        const i = this._island;
+        if (!i || !this._haloA || !this._haloB) return;
+        try {
+            const on = this._haloMode !== 'none';
+            for (const h of [this._haloA, this._haloB]) {
+                if (!on) continue;
+                // le halo suit la visibilite de l'ilot (cache en plein ecran)
+                if (!i.visible) h.hide();
+                else if (h === this._haloA || this._haloMode === 'run') h.show();
+                h.set_position(i.x, i.y);
+                h.set_size(i.width, i.height);
+                h.set_pivot_point(0.5, 0);
+                h.set_scale(i.scale_x, i.scale_y);
+            }
+        } catch (_e) {}
+    }
+
+    _haloLoop(h, gen, lo, hi, half, up) {
+        try {
+            if (gen !== this._haloGen || !h.get_stage()) return;
+            h.ease({
+                opacity: up ? hi : lo, duration: half, mode: Clutter.AnimationMode.EASE_IN_OUT_SINE,
+                onComplete: () => this._haloLoop(h, gen, lo, hi, half, !up),
+            });
+        } catch (_e) {}
+    }
+
+    _haloSet(mode) {
+        if (!this._haloA || mode === this._haloMode) return;
+        const A = this._haloA, B = this._haloB;
+        const from = this._haloMode;
+        this._haloMode = mode;
+        const gen = ++this._haloGen;
+        try {
+            A.remove_all_transitions();
+            B.remove_all_transitions();
+            if (mode === 'none') {
+                // extinction douce
+                for (const h of [A, B]) {
+                    h.ease({opacity: 0, duration: 300, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                        onComplete: () => { try { if (gen === this._haloGen) h.hide(); } catch (_e) {} }});
+                }
+                return;
+            }
+            this._haloPaint();
+            A.show();
+            if (mode === 'run') {
+                B.show();
+                A.opacity = 70; B.opacity = 255;
+                this._haloLoop(A, gen, 70, 255, 1000, true);          // respiration ~2 s
+                this._haloLoop(B, gen, 70, 255, 1000, false);         // en opposition de phase : le halo vire orange/violet
+            } else if (mode === 'wait') {
+                B.hide(); B.opacity = 0;
+                A.opacity = 90;
+                this._haloLoop(A, gen, 90, 255, 450, true);           // plus vite
+            } else if (mode === 'doneBlue') {
+                B.hide(); B.opacity = 0;
+                A.ease({opacity: 255, duration: 400, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+            } else if (mode === 'doneGreen') {
+                B.hide(); B.opacity = 0;
+                if (from !== 'doneBlue') A.opacity = 255;
+                // vert puis s'efface (~3 s)
+                A.ease({opacity: 0, duration: 3000, mode: Clutter.AnimationMode.EASE_IN_QUAD,
+                    onComplete: () => {
+                        try { if (gen === this._haloGen) { this._haloMode = 'none'; A.hide(); } } catch (_e) {}
+                    }});
+            }
+            this._haloSync();
+        } catch (_e) {}
+    }
+
+    _haloUpdate() {
+        if (!this._island || !this._settings) return;
+        let want = 'none';
+        try {
+            if (this._settings.get_boolean('claude-halo') && this._cc) {
+                const s = this._cc.state;
+                // session Claude coupee sans hook Stop : on n'affiche pas un halo fige
+                const stale = (s === 'running' || s === 'thinking' || s === 'waiting') &&
+                    this._cc.ts && Date.now() / 1000 - this._cc.ts > HALO_STALE_S;
+                if (stale) want = 'none';
+                else if (s === 'running' || s === 'thinking') want = 'run';
+                else if (s === 'waiting') want = 'wait';
+                else if (s === 'done') {
+                    if (!this._ccSeen) want = 'doneBlue';
+                    else want = (this._haloMode === 'doneBlue' || this._haloMode === 'doneGreen') ? 'doneGreen' : 'none';
+                }
+            }
+        } catch (_e) {}
+        this._haloSet(want);
+        // re-verifie plus tard pour eteindre un etat devenu perime
+        if (this._haloStaleId) GLib.source_remove(this._haloStaleId);
+        this._haloStaleId = want === 'none' ? 0 : GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, HALO_STALE_S + 5, () => {
+            this._haloStaleId = 0;
+            this._haloUpdate();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // l'utilisateur a « vu » l'ilot (survol / ouverture)
+    _ccMarkSeen() {
+        if (this._ccSeen) return;
+        this._ccSeen = true;
+        this._ccSeenAt = Date.now();      // la tuile passe du bleu au vert puis s'eteint
+        this._haloUpdate();
+    }
+
+    _haloCleanup() {
+        if (this._haloStaleId) { GLib.source_remove(this._haloStaleId); this._haloStaleId = 0; }
+        this._haloGen++;
+        this._haloMode = 'none';
+        for (const k of ['_haloA', '_haloB']) {
+            const h = this[k];
+            if (!h) continue;
+            try { h.remove_all_transitions(); Main.layoutManager.removeChrome(h); h.destroy(); } catch (_e) {}
+            this[k] = null;
+        }
+    }
+
+    // ================= LISERE D'ACTIVITE (carte avec du nouveau) =================
+    _markActivity(view) {
+        if (!this._activity || !this._settings || !this._settings.get_boolean('card-glow')) return;
+        this._activity.add(view);
+        if (this._state === 'exp') {
+            if (this._viewName() === view) this._showGlow();
+            else this._renderDots();
+        }
+    }
+
+    _showGlow() {
+        if (!this._activity || !this._card || !this._settings || !this._settings.get_boolean('card-glow')) return;
+        const v = this._viewName();
+        if (!this._activity.has(v)) return;
+        this._card.add_style_class_name('new');
+        this._renderDots();
+        if (this._glowId) GLib.source_remove(this._glowId);
+        this._glowId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2600, () => {
+            this._glowId = 0;
+            try {
+                if (this._activity) this._activity.delete(v);
+                if (this._card) this._card.remove_style_class_name('new');
+                if (this._dots) this._renderDots();
+            } catch (_e) {}
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _clearGlow() {
+        if (this._glowId) { GLib.source_remove(this._glowId); this._glowId = 0; }
+        if (this._activity) this._activity.clear();
+        try { if (this._card) this._card.remove_style_class_name('new'); this._renderDots(); } catch (_e) {}
+    }
+
+    _glowCleanup() {
+        if (this._glowId) { GLib.source_remove(this._glowId); this._glowId = 0; }
     }
 
     _ccCleanup() {
@@ -1095,7 +1661,7 @@ export default class DynamicIslandV2 extends Extension {
 
     _buildClaudeCard() {
         const d = this._cc || {state: 'idle'};
-        const col = new St.BoxLayout({style_class: 'di-cc', vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        const col = new St.BoxLayout({style_class: 'di-cc', ...VERT, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         const head = new St.BoxLayout({style_class: 'di-cc-head'});
         head.add_child(new St.Label({text: '🤖 Claude Code', style_class: 'di-cc-title', x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
         const stMap = {
@@ -1159,7 +1725,7 @@ export default class DynamicIslandV2 extends Extension {
     _subBuild() {
         if (this._subRow) return;
         this._subRow = new St.Widget({layout_manager: new Clutter.BinLayout(), reactive: false});
-        this._subBox = new St.BoxLayout({style_class: 'di-sub', vertical: true,
+        this._subBox = new St.BoxLayout({style_class: 'di-sub', ...VERT,
             x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.END});
         this._subTr = new St.Label({style_class: 'di-sub-tr'});
         this._subSrc = new St.Label({style_class: 'di-sub-src'});
@@ -1253,7 +1819,7 @@ export default class DynamicIslandV2 extends Extension {
     _apprShow(d) {
         this._apprHideNow();
         const m = Main.layoutManager.primaryMonitor;
-        this._apprRow = new St.BoxLayout({style_class: 'di-appr', vertical: true});
+        this._apprRow = new St.BoxLayout({style_class: 'di-appr', ...VERT});
         const line1 = new St.BoxLayout({style_class: 'di-appr-head'});
         line1.add_child(new St.Label({text: '🤖 Claude Code demande', style_class: 'di-appr-title', x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
         if (d.project) line1.add_child(new St.Label({text: d.project, style_class: 'di-cc-tag', y_align: Clutter.ActorAlign.CENTER}));
@@ -1422,25 +1988,216 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     _renderDots() {
+        if (!this._dots) return;
+        if (this._dotHoverId) { GLib.source_remove(this._dotHoverId); this._dotHoverId = 0; }
         this._dots.destroy_all_children();
-        const n = this._views().length;
+        const names = this._views();
+        const n = names.length;
         for (let i = 0; i < n; i++) {
-            const d = new St.Button({style_class: i === this._view ? 'di-dot active' : 'di-dot', can_focus: false});
+            let cls = 'di-nav-btn';
+            if (i === this._view) cls += ' active';
+            else if (this._activity && this._activity.has(names[i])) cls += ' new';
+            const [ico] = NAV[names[i]] || ['view-list-bullet-symbolic'];
+            const child = ico.endsWith('-symbolic')
+                ? new St.Icon({icon_name: ico, icon_size: 14, style_class: 'di-nav-ico'})
+                : new St.Label({text: ico, style_class: 'di-nav-glyph', y_align: Clutter.ActorAlign.CENTER});
+            const d = new St.Button({style_class: cls, can_focus: false, child});
             const idx = i;
             d.connect('clicked', () => { if (idx !== this._view) this._switchView(idx - this._view); });
+            // le survol d'un point change aussi de page (leger delai pour eviter les effleurements)
+            d.connect('notify::hover', () => {
+                if (this._dotHoverId) { GLib.source_remove(this._dotHoverId); this._dotHoverId = 0; }
+                if (!d.hover) return;
+                this._dotHoverId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 180, () => {
+                    this._dotHoverId = 0;
+                    try { if (d.hover && idx !== this._view && this._expanded) this._switchView(idx - this._view); } catch (_e) {}
+                    return GLib.SOURCE_REMOVE;
+                });
+            });
             this._dots.add_child(d);
         }
+        // cloche : ouvre / ferme le panneau des notifications, a la demande
+        const sep = new St.Widget({style_class: 'di-nav-sep', y_align: Clutter.ActorAlign.CENTER});
+        sep.set_size(1, 14);
+        this._dots.add_child(sep);
+        const bellBox = new St.BoxLayout({style_class: 'di-nav-bell-box'});
+        bellBox.add_child(new St.Icon({icon_name: 'preferences-system-notifications-symbolic', icon_size: 14, style_class: 'di-nav-ico'}));
+        const nn = this._notifs.length;
+        if (nn > 0) bellBox.add_child(new St.Label({text: String(nn), style_class: 'di-nav-count', y_align: Clutter.ActorAlign.CENTER}));
+        const bell = new St.Button({style_class: `di-nav-btn bell${this._panelOpen ? ' active' : ''}`, can_focus: false, child: bellBox});
+        bell.connect('clicked', () => { this._togglePanel(); this._renderDots(); if (!this._panelOpen && !this._clickMode()) this._onHover(); });
+        this._dots.add_child(bell);
+    }
+
+    // ================= ACCUEIL : trois tuiles (Claude / musique / focus) =================
+    _mkTile(tag) {
+        const btn = new St.Button({style_class: 'di-tile', x_expand: true, y_expand: true, can_focus: false});
+        const col = new St.BoxLayout({style_class: 'di-tile-col', ...VERT, x_expand: true, y_expand: true});
+        const head = new St.BoxLayout({style_class: 'di-tile-head'});
+        const tagL = new St.Label({text: tag, style_class: 'di-tile-tag', x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        head.add_child(tagL);
+        col.add_child(head);
+        col.add_child(new St.Widget({y_expand: true}));
+        const foot = new St.BoxLayout({style_class: 'di-tile-foot'});
+        const txt = new St.BoxLayout({...VERT, x_expand: true, y_align: Clutter.ActorAlign.END});
+        const big = new St.Label({style_class: 'di-tile-big'});
+        const sub = new St.Label({style_class: 'di-tile-sub'});
+        txt.add_child(big);
+        txt.add_child(sub);
+        foot.add_child(txt);
+        col.add_child(foot);
+        btn.set_child(col);
+        return {btn, head, foot, tag: tagL, big, sub, key: null};
+    }
+
+    _tileAction(tile, iconName, cb) {
+        const b = new St.Button({style_class: 'di-tile-act', can_focus: false, y_align: Clutter.ActorAlign.END,
+            child: new St.Icon({icon_name: iconName, icon_size: 14})});
+        b.connect('clicked', () => { try { cb(); } catch (_e) {} });
+        tile.foot.add_child(b);
+        return b;
+    }
+
+    _tileLook(tile, grad, glow) {
+        const key = `${grad ? grad.join('|') : '-'}|${glow}`;
+        if (tile.key === key) return;
+        tile.key = key;
+        try {
+            if (!grad) { tile.btn.set_style(null); tile.btn.remove_style_class_name('lit'); return; }
+            const [a, b] = grad;
+            let st = `background-gradient-direction: vertical; background-gradient-start: rgb(${a.join(', ')}); background-gradient-end: rgb(${b.join(', ')});`;
+            // « allume » : liseré interieur clair (une ombre externe serait coupee par l'ilot)
+            if (glow) st += ' box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);';
+            tile.btn.set_style(st);
+            tile.btn.add_style_class_name('lit');
+        } catch (_e) {}
+    }
+
+    _buildHomeCard() {
+        const row = new St.BoxLayout({style_class: 'di-home', x_expand: true, y_expand: true});
+
+        const cc = this._mkTile('Claude Code');
+        const glyph = new St.Label({text: '✳', style_class: 'di-tile-glyph', y_align: Clutter.ActorAlign.CENTER});
+        cc.head.add_child(glyph);
+        cc.btn.connect('clicked', () => this._gotoView('claude'));
+
+        const mu = this._mkTile('Musique');
+        const art = new St.Icon({style_class: 'di-tile-art', icon_size: 26, y_align: Clutter.ActorAlign.CENTER});
+        mu.head.add_child(art);
+        const muAct = this._tileAction(mu, 'media-playback-start-symbolic', () => this._control('PlayPause'));
+        mu.btn.connect('clicked', () => { if (this._isMedia) this._gotoView('media'); });
+
+        const fo = this._mkTile('Focus');
+        const foAct = this._tileAction(fo, 'media-playback-start-symbolic', () => this._pomoToggle());
+        fo.btn.connect('clicked', () => this._pomoToggle());
+
+        for (const t of [cc, mu, fo]) row.add_child(t.btn);
+        this._card.add_child(row);
+        this._hc = {cc, glyph, mu, art, muAct, fo, foAct, artUrl: undefined, spinning: false};
+        this._updateHomeCard();
+    }
+
+    _gotoView(name) {
+        const i = this._views().indexOf(name);
+        if (i >= 0 && i !== this._view) this._switchView(i - this._view);
+    }
+
+    _hcSpin(on) {
+        const hc = this._hc;
+        if (!hc || hc.spinning === on) return;
+        hc.spinning = on;
+        const g = hc.glyph;
+        try {
+            g.set_pivot_point(0.5, 0.5);
+            g.remove_all_transitions();
+            if (!on) { g.ease({rotation_angle_z: 0, duration: 300, mode: Clutter.AnimationMode.EASE_OUT_QUAD}); return; }
+            const loop = () => {
+                try {
+                    if (!this._hc || this._hc.glyph !== g || !this._hc.spinning || !g.get_stage()) return;
+                    g.rotation_angle_z = 0;
+                    g.ease({rotation_angle_z: 360, duration: 2400, mode: Clutter.AnimationMode.LINEAR, onComplete: loop});
+                } catch (_e) {}
+            };
+            loop();
+        } catch (_e) {}
+    }
+
+    _updateHomeCard() {
+        const hc = this._hc;
+        if (!hc || !hc.cc.btn.get_stage()) return;
+        const now = Date.now() / 1000;
+        try {
+            // --- Claude : orange qui brille en travaillant, bleu une fois fini, vert quand on l'a vu
+            const d = this._cc || {state: 'idle'};
+            const live = ['running', 'thinking', 'waiting'].includes(d.state);
+            const st = live && d.ts && now - d.ts > HALO_STALE_S ? 'idle' : d.state;
+            let grad = TILE.idle, glow = false, big = 'En veille', sub = d.project ? d.project : 'Aucune session', spin = false;
+            if (st === 'running' || st === 'thinking') {
+                grad = TILE.run; glow = true; spin = true;
+                big = this._dur(now - (this._ccStart || d.ts || now));
+                sub = st === 'thinking' ? 'Réfléchit…' : (d.tool ? `${d.tool}${d.detail ? ' · ' + d.detail : ''}` : 'Travaille…');
+            } else if (st === 'waiting') {
+                grad = TILE.wait; glow = true; big = 'À toi';
+                sub = d.msg || 'Permission demandée';
+            } else if (st === 'done') {
+                const since = this._ccSeenAt ? Date.now() - this._ccSeenAt : Infinity;
+                if (!this._ccSeen || since < 1500) { grad = TILE.blue; glow = true; }
+                else if (since < 5000) grad = TILE.green;
+                big = 'Fini';
+                sub = d.project ? `${d.project} · terminé` : 'Tâche terminée';
+            }
+            this._tileLook(hc.cc, grad, glow);
+            hc.cc.big.set_text(big);
+            hc.cc.sub.set_text(this._clip(sub, 24));
+            this._hcSpin(spin);
+
+            // --- musique : couleurs de la pochette
+            const t = this._track || {};
+            if (this._isMedia) {
+                const c = this._artColor();
+                const g2 = c ? [c, c.map(v => Math.round(v * 0.28))] : TILE.music;
+                this._tileLook(hc.mu, g2, !!t.playing);
+                hc.mu.big.set_text(this._clip(t.title, 15));
+                hc.mu.sub.set_text(this._clip(t.artist || ' ', 22));
+                if (hc.artUrl !== t.artUrl) { hc.artUrl = t.artUrl; this._setArt(hc.art, t.artUrl); }
+                hc.art.show();
+                hc.muAct.show();
+                hc.muAct.child.icon_name = t.playing ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic';
+            } else {
+                this._tileLook(hc.mu, TILE.idle, false);
+                hc.mu.big.set_text('Silence');
+                hc.mu.sub.set_text('Aucune lecture');
+                hc.art.hide();
+                hc.muAct.hide();
+            }
+
+            // --- focus : un tap lance le minuteur
+            const p = this._pomo;
+            const r = Math.max(0, p.remaining);
+            const full = this._pomoDur(p.mode);
+            this._tileLook(hc.fo, p.running ? TILE.focusRun : TILE.focus, p.running);
+            hc.fo.tag.set_text(p.mode === 'break' ? 'Pause' : 'Focus');
+            hc.fo.big.set_text(`${String(Math.floor(r / 60)).padStart(2, '0')}:${String(r % 60).padStart(2, '0')}`);
+            hc.fo.sub.set_text(p.running ? `${Math.ceil(r / 60)} min restantes` : (r >= full ? 'Prêt à démarrer' : 'En pause'));
+            hc.foAct.child.icon_name = p.running ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic';
+        } catch (_e) {}
+    }
+
+    _dur(sec) {
+        sec = Math.max(0, Math.floor(sec));
+        const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+        return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
     }
 
     _buildCalendar(now) {
         const y = now.getFullYear(), m = now.getMonth(), today = now.getDate();
-        const left = new St.BoxLayout({style_class: 'di-cal-left', vertical: true, y_align: Clutter.ActorAlign.CENTER});
+        const left = new St.BoxLayout({style_class: 'di-cal-left', ...VERT, y_align: Clutter.ActorAlign.CENTER});
         left.add_child(new St.Label({text: MONTHS[m], style_class: 'di-cal-month'}));
         left.add_child(new St.Label({text: String(today), style_class: 'di-cal-day'}));
         left.add_child(new St.Label({text: DAYS[now.getDay()], style_class: 'di-cal-wday'}));
         this._card.add_child(left);
 
-        const grid = new St.BoxLayout({style_class: 'di-cal-grid', vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        const grid = new St.BoxLayout({style_class: 'di-cal-grid', ...VERT, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         const head = new St.BoxLayout({style_class: 'di-cal-row'});
         DAY_HEAD.forEach((d, i) => head.add_child(new St.Label({text: d, style_class: `di-cal-cell di-cal-head${i >= 5 ? ' we' : ''}`})));
         grid.add_child(head);
@@ -1467,7 +2224,7 @@ export default class DynamicIslandV2 extends Extension {
                 x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
             return;
         }
-        const left = new St.BoxLayout({style_class: 'di-wxc-left', vertical: true, y_align: Clutter.ActorAlign.CENTER});
+        const left = new St.BoxLayout({style_class: 'di-wxc-left', ...VERT, y_align: Clutter.ActorAlign.CENTER});
         left.add_child(new St.Label({text: this._settings.get_string('city'), style_class: 'di-wxc-city'}));
         const big = new St.BoxLayout({style_class: 'di-wxc-big'});
         big.add_child(new St.Label({text: w.icon, style_class: 'di-wxc-icon', y_align: Clutter.ActorAlign.CENTER}));
@@ -1480,7 +2237,7 @@ export default class DynamicIslandV2 extends Extension {
         sep.set_size(1, 64);
         this._card.add_child(sep);
 
-        const right = new St.BoxLayout({style_class: 'di-wxc-right', vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        const right = new St.BoxLayout({style_class: 'di-wxc-right', ...VERT, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         const line = (k, v) => {
             const r = new St.BoxLayout({style_class: 'di-wxc-line'});
             r.add_child(new St.Label({text: k, style_class: 'di-wxc-k', x_expand: true}));
@@ -1496,12 +2253,12 @@ export default class DynamicIslandV2 extends Extension {
 
     _buildMediaCard() {
         const t = this._track || {};
-        const col = new St.BoxLayout({style_class: 'di-mc', vertical: true, x_expand: true});
+        const col = new St.BoxLayout({style_class: 'di-mc', ...VERT, x_expand: true});
         const top = new St.BoxLayout({style_class: 'di-mc-top'});
         const art = new St.Icon({style_class: 'di-mc-art', icon_size: 52, y_align: Clutter.ActorAlign.CENTER});
         this._setArt(art, t.artUrl);
         top.add_child(art);
-        const txt = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        const txt = new St.BoxLayout({...VERT, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         txt.add_child(new St.Label({text: this._clip(t.title, 30), style_class: 'di-mc-title'}));
         txt.add_child(new St.Label({text: this._clip(t.artist || ' ', 34), style_class: 'di-mc-artist'}));
         top.add_child(txt);
@@ -1541,21 +2298,251 @@ export default class DynamicIslandV2 extends Extension {
         prog.add_child(remain);
         col.add_child(prog);
 
-        const ctr = new St.BoxLayout({style_class: 'di-ctr', x_align: Clutter.ActorAlign.CENTER});
+        // rangee : [vide][ precedent / lecture / suivant ][ ... volume ]  (les deux cotes se partagent l'espace : les boutons restent centres)
+        const row = new St.BoxLayout({style_class: 'di-ctr-row', x_expand: true});
+        row.add_child(new St.Widget({x_expand: true}));
+        const ctr = new St.BoxLayout({style_class: 'di-ctr', y_align: Clutter.ActorAlign.CENTER});
         ctr.add_child(this._mkBtn('media-skip-backward-symbolic', '', () => this._control('Previous'), 'di-cbtn'));
         const pp = this._mkBtn('media-playback-pause-symbolic', '', () => this._control('PlayPause'), 'di-cbtn di-cbtn-main');
         ctr.add_child(pp);
         ctr.add_child(this._mkBtn('media-skip-forward-symbolic', '', () => this._control('Next'), 'di-cbtn'));
-        col.add_child(ctr);
+        row.add_child(ctr);
+        const vol = this._buildVolume();
+        row.add_child(vol.box);
+        col.add_child(row);
 
         this._card.add_child(col);
-        this._mc = {bars, elapsed, remain, fill, pp, lyric};
+        this._mc = {bars, elapsed, remain, fill, pp, lyric, vol, accKey: null};
+        this._applyArtAccent();
+    }
+
+    // ---- volume : haut-parleur + curseur qui apparait au survol (wpctl, plafonne a 100 %)
+    _buildVolume() {
+        const box = new St.BoxLayout({style_class: 'di-vol', x_expand: true, reactive: true, track_hover: true,
+            y_align: Clutter.ActorAlign.CENTER});
+        box.add_child(new St.Widget({x_expand: true}));
+        const v = {box, slider: null, spk: null, drag: false, sync: false};
+        const spk = this._mkBtn('audio-volume-high-symbolic', '',
+            () => this._sh(['wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', 'toggle'], () => this._volRead(v)), 'di-cbtn di-vol-btn');
+        v.spk = spk;
+        try {
+            const slider = new Slider(0);
+            slider.set_width(78);
+            slider.x_expand = false;
+            slider.y_align = Clutter.ActorAlign.CENTER;
+            slider.hide();
+            slider.connect('notify::value', () => { if (!v.sync) this._volSet(v, slider.value); });
+            try {
+                slider.connect('drag-begin', () => { v.drag = true; });
+                slider.connect('drag-end', () => { v.drag = false; this._volHideLater(v); });
+            } catch (_e) {}
+            v.slider = slider;
+            box.add_child(slider);
+        } catch (_e) { v.slider = null; }
+        box.add_child(spk);
+        box.connect('notify::hover', () => {
+            try {
+                if (!v.slider) return;
+                if (box.hover) {
+                    if (this._volHideId) { GLib.source_remove(this._volHideId); this._volHideId = 0; }
+                    v.slider.show();
+                    this._volRead(v);
+                } else this._volHideLater(v);
+            } catch (_e) {}
+        });
+        this._volRead(v);
+        return v;
+    }
+
+    _volHideLater(v) {
+        if (this._volHideId) GLib.source_remove(this._volHideId);
+        this._volHideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 600, () => {
+            this._volHideId = 0;
+            try { if (v.slider && !v.drag && !v.box.hover) v.slider.hide(); } catch (_e) {}
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _volRead(v) {
+        this._sh(['wpctl', 'get-volume', '@DEFAULT_AUDIO_SINK@'], out => {
+            try {
+                if (!v.box.get_stage()) return;
+                const m = out.match(/Volume:\s*([\d.]+)/);
+                const muted = /MUTED/.test(out);
+                if (m && v.slider && !v.drag) {
+                    v.sync = true;
+                    v.slider.value = Math.max(0, Math.min(1, parseFloat(m[1])));
+                    v.sync = false;
+                }
+                v.spk.child.icon_name = muted ? 'audio-volume-muted-symbolic'
+                    : (m && parseFloat(m[1]) < 0.34 ? 'audio-volume-low-symbolic'
+                    : (m && parseFloat(m[1]) < 0.67 ? 'audio-volume-medium-symbolic' : 'audio-volume-high-symbolic'));
+            } catch (_e) {}
+        });
+    }
+
+    _volSet(v, val) {
+        this._volPending = Math.max(0, Math.min(1, val));
+        if (this._volTimer) return;                 // limite le nombre de wpctl lances pendant le glissement
+        this._volTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 70, () => {
+            this._volTimer = 0;
+            this._sh(['wpctl', 'set-volume', '-l', '1.0', '@DEFAULT_AUDIO_SINK@', this._volPending.toFixed(2)]);
+            try { if (v.spk && v.spk.get_stage()) v.spk.child.icon_name = this._volPending < 0.01 ? 'audio-volume-muted-symbolic' : 'audio-volume-high-symbolic'; } catch (_e) {}
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _volCleanup() {
+        for (const k of ['_volTimer', '_volHideId']) if (this[k]) { GLib.source_remove(this[k]); this[k] = 0; }
+    }
+
+    // ---- couleurs de la pochette
+    _artColor() {
+        if (!this._settings || !this._settings.get_boolean('art-colors') || !this._track || !this._artCache) return null;
+        return this._artCache.get(this._track.artUrl) || null;
+    }
+
+    _applyArtAccent() {
+        const mc = this._mc;
+        if (!mc) return;
+        const c = this._artColor();
+        const key = c ? c.join(',') : '';
+        if (mc.accKey === key) return;
+        mc.accKey = key;
+        try {
+            if (c) {
+                const lt = c.map(v => Math.round(v + (255 - v) * 0.3)).join(', ');
+                const lt2 = c.map(v => Math.round(v + (255 - v) * 0.55)).join(', ');
+                mc.fill.set_style(`background-color: rgb(${lt});`);
+                mc.lyric.set_style(`color: rgb(${lt2});`);
+            } else {
+                mc.fill.set_style(null);
+                mc.lyric.set_style(null);
+            }
+        } catch (_e) {}
+    }
+
+    // applique/retire le degrade de la pastille selon la vue courante
+    _syncArtLook() {
+        if (!this._island) return;
+        let key = '';
+        try {
+            if (this._state === 'exp' && this._viewName() === 'media') {
+                const c = this._artColor();
+                if (c) key = c.join(',');
+            }
+        } catch (_e) {}
+        if (key === this._lookKey) return;
+        this._lookKey = key;
+        this._applyLook();
+    }
+
+    _artLocal(url) {
+        if (!url) return null;
+        try {
+            if (url.startsWith('file://')) return Gio.File.new_for_uri(url).get_path();
+            if (url.startsWith('/')) return url;
+            if (/^https?:\/\//.test(url))
+                return GLib.build_filenamev([GLib.get_user_cache_dir(), 'dynamic-island-v2', 'art',
+                    GLib.compute_checksum_for_string(GLib.ChecksumType.SHA1, url, -1)]);
+        } catch (_e) {}
+        return null;
+    }
+
+    // telecharge une pochette http(s) dans le cache disque (async), puis rappelle cb(chemin | null)
+    _artFetch(url, cb) {
+        const path = this._artLocal(url);
+        if (!path) { cb(null); return; }
+        if (GLib.file_test(path, GLib.FileTest.EXISTS)) { cb(path); return; }
+        if (!this._soup || !/^https?:\/\//.test(url)) { cb(null); return; }
+        try {
+            const msg = Soup.Message.new('GET', url);
+            this._soup.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, this._cancel, (s, res) => {
+                try {
+                    const bytes = s.send_and_read_finish(res);
+                    if (msg.get_status() !== 200 || !bytes || bytes.get_size() === 0) { cb(null); return; }
+                    GLib.mkdir_with_parents(GLib.path_get_dirname(path), 0o755);
+                    Gio.File.new_for_path(path).replace_contents_bytes_async(bytes, null, false,
+                        Gio.FileCreateFlags.REPLACE_DESTINATION, this._cancel, (f, r2) => {
+                            try { f.replace_contents_finish(r2); cb(path); } catch (_e) { cb(null); }
+                        });
+                } catch (_e) { cb(null); }
+            });
+        } catch (_e) { cb(null); }
+    }
+
+    _artColorRequest(url) {
+        if (!url || !GdkPixbuf || !this._artCache || this._artCache.has(url) || this._artBusy.has(url)) return;
+        if (!this._settings.get_boolean('art-colors')) return;
+        this._artBusy.add(url);
+        const done = col => {
+            if (!this._artCache) return;
+            this._artBusy.delete(url);
+            this._artCache.set(url, col);
+            if (this._artCache.size > 64) this._artCache.delete(this._artCache.keys().next().value);
+            if (this._track && this._track.artUrl === url) { this._syncArtLook(); this._applyArtAccent(); }
+        };
+        this._artFetch(url, path => {
+            if (!path || !GLib.file_test(path, GLib.FileTest.EXISTS)) { done(null); return; }
+            try {
+                Gio.File.new_for_path(path).read_async(GLib.PRIORITY_DEFAULT, this._cancel, (file, res) => {
+                    let stream;
+                    try { stream = file.read_finish(res); } catch (_e) { done(null); return; }
+                    GdkPixbuf.Pixbuf.new_from_stream_at_scale_async(stream, 24, 24, true, this._cancel, (_o, r2) => {
+                        let pb = null;
+                        try { pb = GdkPixbuf.Pixbuf.new_from_stream_finish(r2); } catch (_e) {}
+                        try { stream.close(null); } catch (_e) {}
+                        let col = null;
+                        try { col = pb ? this._dominant(pb) : null; } catch (_e) {}
+                        done(col);
+                    });
+                });
+            } catch (_e) { done(null); }
+        });
+    }
+
+    // moyenne des pixels (hors quasi noirs / quasi blancs), un peu plus saturee
+    _dominant(pb) {
+        const px = pb.get_pixels();
+        const rs = pb.get_rowstride(), nc = pb.get_n_channels(), w = pb.get_width(), h = pb.get_height();
+        const alpha = pb.get_has_alpha();
+        let r = 0, g = 0, b = 0, wt = 0, n = 0;
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const i = y * rs + x * nc;
+                if (alpha && px[i + 3] < 128) continue;
+                const R = px[i], G = px[i + 1], B = px[i + 2];
+                const mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+                if (mx < 38 || mn > 225) continue;
+                const k = 0.4 + (mx - mn) / 255;      // favorise legerement les pixels vifs
+                r += R * k; g += G * k; b += B * k; wt += k; n++;
+            }
+        }
+        if (n < Math.max(4, w * h * 0.04)) return null;
+        r /= wt; g /= wt; b /= wt;
+        // rgb -> hsv, saturation +, valeur bornee, hsv -> rgb
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+        let hh = 0;
+        if (d > 0) {
+            if (mx === r) hh = ((g - b) / d) % 6;
+            else if (mx === g) hh = (b - r) / d + 2;
+            else hh = (r - g) / d + 4;
+            hh *= 60; if (hh < 0) hh += 360;
+        }
+        const sat = mx === 0 ? 0 : d / mx;
+        const s2 = Math.min(1, sat * 1.3 + 0.04);
+        const v2 = Math.max(0.45, Math.min(0.95, mx / 255));
+        const c = v2 * s2, xx = c * (1 - Math.abs(((hh / 60) % 2) - 1)), m = v2 - c;
+        let [rr, gg, bb] = hh < 60 ? [c, xx, 0] : hh < 120 ? [xx, c, 0] : hh < 180 ? [0, c, xx]
+            : hh < 240 ? [0, xx, c] : hh < 300 ? [xx, 0, c] : [c, 0, xx];
+        return [rr + m, gg + m, bb + m].map(v => Math.round(Math.max(0, Math.min(1, v)) * 255));
     }
 
     _updateMediaCard() {
         const mc = this._mc;
         if (!mc) return;
         const t = this._track || {};
+        this._applyArtAccent();
         try { mc.pp.child.icon_name = t.playing ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic'; } catch (_e) {}
         const len = t.length || 0;
         const pos = this._current ? Number(this._get(this._current, 'Position') || 0) : 0;
@@ -1616,6 +2603,7 @@ export default class DynamicIslandV2 extends Extension {
             this._wxTemp.set_text('--°');
         }
         this._updateBadge();
+        this._updateShelfBadge();
     }
 
     _nextQuote(step = 1) {
@@ -1747,7 +2735,7 @@ export default class DynamicIslandV2 extends Extension {
                 app: (src && (src.title || src.name)) || 'Notification',
                 title: n.title || n.summary || '',
                 body: n.body || '',
-                gicon: (src && src.icon) || n.gicon || null,
+                gicon: (src && (src.icon || src.gicon)) || n.gicon || null,
                 n,
                 time: GLib.DateTime.new_now_local().format('%H:%M'),
             };
@@ -1807,7 +2795,7 @@ export default class DynamicIslandV2 extends Extension {
         this._panel.destroy_all_children();
 
         const header = new St.BoxLayout({style_class: 'di-head'});
-        header.add_child(new St.Label({text: 'Island', style_class: 'di-head-title', x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
+        header.add_child(new St.Label({text: 'Notifications', style_class: 'di-head-title', x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
         header.add_child(this._mkBtn(null, 'Tout effacer', () => { this._notifs = []; this._renderPanel(); this._updateBadge(); }));
         this._panel.add_child(header);
 
@@ -1826,7 +2814,7 @@ export default class DynamicIslandV2 extends Extension {
             this._panel.add_child(new St.Label({text: 'Aucune notification', style_class: 'di-empty'}));
         } else {
             const scroll = new St.ScrollView({style_class: 'di-scroll', y_expand: true});
-            const list = new St.BoxLayout({vertical: true, style_class: 'di-list'});
+            const list = new St.BoxLayout({...VERT, style_class: 'di-list'});
             scroll.set_child ? scroll.set_child(list) : scroll.add_actor(list);
             for (const rec of this._notifs) list.add_child(this._notifRow(rec));
             this._panel.add_child(scroll);
@@ -1841,7 +2829,7 @@ export default class DynamicIslandV2 extends Extension {
         catch (_e) { icon.icon_name = 'dialog-information-symbolic'; }
         row.add_child(icon);
 
-        const txt = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'di-notif-txt'});
+        const txt = new St.BoxLayout({...VERT, x_expand: true, style_class: 'di-notif-txt'});
         txt.add_child(new St.Label({text: this._clip(`${rec.app}  ·  ${rec.time}`, 46), style_class: 'di-notif-app'}));
         if (rec.title) txt.add_child(new St.Label({text: this._clip(rec.title, 52), style_class: 'di-notif-title'}));
         if (rec.body) txt.add_child(new St.Label({text: this._clip(rec.body, 70), style_class: 'di-notif-body'}));
@@ -1930,6 +2918,12 @@ export default class DynamicIslandV2 extends Extension {
                 title: meta['xesam:title'], artist: artist || '', artUrl: meta['mpris:artUrl'], playing,
                 length: Number(meta['mpris:length'] || 0), trackId: meta['mpris:trackid'] || null,
             };
+            if (this._settings.get_boolean('art-colors')) this._artColorRequest(this._track.artUrl);
+            const mkey = `${this._track.title}|${this._track.artist}`;
+            if (this._mediaKey !== mkey) {
+                if (this._mediaKey != null) this._markActivity('media');
+                this._mediaKey = mkey;
+            }
             const lkey = `${this._track.title}|${this._track.artist}`;
             if (lkey !== this._lyricsFor) {
                 this._lyricsFor = lkey;
@@ -1958,13 +2952,28 @@ export default class DynamicIslandV2 extends Extension {
         const t = this._track || {};
         this._mTitle.set_text(this._clip(t.title, 22));
         this._setArt(this._art, t.artUrl);
+        this._updateShelfBadge();
     }
 
     _setArt(icon, art) {
         try {
             if (art && art.startsWith('file://')) icon.gicon = Gio.icon_new_for_string(art);
             else if (art && art.startsWith('/')) icon.gicon = Gio.icon_new_for_string(`file://${art}`);
-            else if (art && art.startsWith('http')) icon.gicon = Gio.FileIcon.new(Gio.File.new_for_uri(art));
+            else if (art && /^https?:\/\//.test(art)) {
+                // pochette distante : telechargee en cache, affichee des qu'elle est la
+                const p = this._artLocal(art);
+                if (p && GLib.file_test(p, GLib.FileTest.EXISTS)) icon.gicon = Gio.FileIcon.new(Gio.File.new_for_path(p));
+                else {
+                    icon.gicon = null; icon.icon_name = 'audio-x-generic-symbolic';
+                    if (this._artBusy && !this._artBusy.has(`dl|${art}`)) {
+                        this._artBusy.add(`dl|${art}`);
+                        this._artFetch(art, ok => {
+                            if (ok && this._artBusy) this._artBusy.delete(`dl|${art}`);
+                            if (ok && this._island) { this._expKey = null; this._refresh(true); }
+                        });
+                    }
+                }
+            }
             else { icon.gicon = null; icon.icon_name = 'audio-x-generic-symbolic'; }
         } catch (_e) { icon.gicon = null; icon.icon_name = 'audio-x-generic-symbolic'; }
     }

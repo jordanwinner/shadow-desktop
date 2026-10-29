@@ -53,6 +53,13 @@ export default class DynamicIslandPrefs extends ExtensionPreferences {
         settings.bind('lyrics', lyrics, 'active', 0);
         behave.add(lyrics);
 
+        const artc = new Adw.SwitchRow({title: 'Couleurs de la pochette', subtitle: 'Dégradé, barre de progression et paroles aux couleurs de la pochette'});
+        settings.bind('art-colors', artc, 'active', 0);
+        behave.add(artc);
+        const glow = new Adw.SwitchRow({title: 'Liseré d\'activité', subtitle: 'Un fin liseré lumineux sur une carte qui a du nouveau (Claude Code, musique)'});
+        settings.bind('card-glow', glow, 'active', 0);
+        behave.add(glow);
+
         // ---- Groupe Keycast ----
         const kc = new Adw.PreferencesGroup({title: 'Touches à l\'écran (keycast)',
             description: 'Affiche les touches pressées en pastilles au bas de l\'écran. Nécessite d\'être dans le groupe « input ».'});
@@ -75,6 +82,10 @@ export default class DynamicIslandPrefs extends ExtensionPreferences {
             subtitle: 'Autoriser/Refuser Bash, Edit, Write… depuis un bandeau (sinon, flux terminal normal)'});
         settings.bind('island-approvals', appr, 'active', 0);
         cc.add(appr);
+        const halo = new Adw.SwitchRow({title: 'Halo autour de la pastille',
+            subtitle: 'Orange-violet qui respire = en cours, ambre rapide = permission, bleu = terminé, puis vert qui s\'efface une fois vu'});
+        settings.bind('claude-halo', halo, 'active', 0);
+        cc.add(halo);
         const snd = new Adw.SwitchRow({title: 'Sons', subtitle: 'Un son quand une tâche finit ou demande une permission'});
         settings.bind('sounds', snd, 'active', 0);
         cc.add(snd);

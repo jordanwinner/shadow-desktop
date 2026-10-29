@@ -118,5 +118,21 @@
       <default>60</default>
       <summary>Minutes entre deux rappels d'eau</summary>
     </key>
+    <key name="claude-halo" type="b">
+      <default>true</default>
+      <summary>Halo lumineux autour de la pastille selon l'état de Claude Code</summary>
+    </key>
+    <key name="art-colors" type="b">
+      <default>true</default>
+      <summary>Couleurs de la pochette (dégradé, progression, paroles) dans la carte média</summary>
+    </key>
+    <key name="card-glow" type="b">
+      <default>true</default>
+      <summary>Liseré lumineux sur une carte qui a une activité nouvelle</summary>
+    </key>
+    <key name="dev-view" type="s">
+      <default>''</default>
+      <summary>Developpement : force l'ilot ouvert sur cette vue (home, media, calendar...) ; vide = normal</summary>
+    </key>
   </schema>
 </schemalist>
