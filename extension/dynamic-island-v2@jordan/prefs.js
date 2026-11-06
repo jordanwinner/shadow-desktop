@@ -6,7 +6,7 @@ import Soup from 'gi://Soup?version=3.0';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 // [valeur, libelle] pour chaque liste deroulante
-const THEMES = [['oled', 'Noir OLED'], ['graphite', 'Graphite'], ['midnight', 'Bleu nuit'], ['purple', 'Violet profond'], ['fluent', 'Fluent (style Windows 11)']];
+const THEMES = [['oled', 'Noir OLED'], ['graphite', 'Graphite'], ['midnight', 'Bleu nuit'], ['purple', 'Violet profond'], ['fluent', 'Fluent (style Windows 11)'], ['eclipse', 'Éclipse (Shadow)']];
 const OPACITIES = [[100, 'Opaque (100 %)'], [85, '85 %'], [70, '70 %'], [55, '55 %'], [40, '40 %']];
 const IDLE_MODES = [['weather', 'Heure + météo'], ['quotes', 'Heure + paroles anime'], ['stats', 'Ressources (CPU, RAM, temp…)'], ['mascot', 'Mascotte (yeux qui clignent)']];
 const EXPAND = [['hover', 'Au survol'], ['click', 'Au clic']];

@@ -214,6 +214,13 @@
 .theme-purple .di-cal-cell.we, .theme-purple .di-cal-head.we { color: rgba(218, 143, 255, 0.7); }
 .di-pill.theme-purple { border: 1px solid rgba(191, 90, 242, 0.22); }
 
+/* Éclipse — thème de Shadow OS */
+.theme-eclipse .di-quote-by, .theme-eclipse .di-cal-month { color: #B7A9FF; }
+.theme-eclipse .di-cal-cell.today, .theme-eclipse .di-badge { background-color: #7C6CFF; color: #ffffff; }
+.theme-eclipse .di-cal-cell.we, .theme-eclipse .di-cal-head.we { color: rgba(183, 169, 255, 0.7); }
+.di-pill.theme-eclipse { border: 1px solid rgba(124, 108, 255, 0.28); }
+.di-panel.theme-eclipse { border: 1px solid rgba(124, 108, 255, 0.18); }
+
 .theme-fluent .di-quote-by, .theme-fluent .di-cal-month { color: #60cdff; }
 .theme-fluent .di-cal-cell.today, .theme-fluent .di-badge { background-color: #0078d4; }
 .theme-fluent .di-cal-cell.we, .theme-fluent .di-cal-head.we { color: rgba(96, 205, 255, 0.7); }

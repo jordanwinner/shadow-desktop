@@ -38,6 +38,7 @@
         <choice value="midnight"/>
         <choice value="purple"/>
         <choice value="fluent"/>
+        <choice value="eclipse"/>
       </choices>
       <default>'oled'</default>
       <summary>Theme de l'ilot</summary>

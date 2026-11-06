@@ -66,6 +66,7 @@ const THEMES = {
     midnight: ['Bleu nuit', [10, 18, 42]],
     purple: ['Violet profond', [30, 12, 48]],
     fluent: ['Fluent', [32, 32, 36]],
+    eclipse: ['Éclipse (Shadow)', [11, 10, 20]],
 };
 const OPACITIES = [100, 85, 70, 55];
 const H_HIDDEN = 6, W_HIDDEN = 72;

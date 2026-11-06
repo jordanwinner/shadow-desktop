@@ -7,11 +7,11 @@ pcall(require, 'cairo_xlib')
 local BAR_X, BAR_W, BAR_H = 125, 132, 6
 local BARS = {
     -- {variable conky, centre y, couleur RGB}
-    {'${cpu cpu0}',        73,  {0x30, 0xd1, 0x58}},   -- CPU  vert
-    {'${memperc}',         95,  {0xbf, 0x5a, 0xf2}},   -- RAM  violet
-    {'${fs_used_perc /}',  117, {0x64, 0xd2, 0xff}},   -- DISK cyan
+    {'${cpu cpu0}',        73,  {0x7c, 0x6c, 0xff}},   -- CPU  Éclipse
+    {'${memperc}',         95,  {0xb7, 0xa9, 0xff}},   -- RAM  aura
+    {'${fs_used_perc /}',  117, {0x56, 0xd8, 0xf0}},   -- DISK cyan Éclipse
 }
-local DANGER = {0xff, 0x45, 0x3a}
+local DANGER = {0xff, 0x4d, 0x8d}
 
 local function rounded(cr, x, y, w, h)
     local r = h / 2
