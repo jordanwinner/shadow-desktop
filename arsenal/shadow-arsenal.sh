@@ -151,9 +151,14 @@ cmd_export(){
     return
   fi
   for app in "$@"; do
-    if dans_box "distrobox-export --app '$app'" 2>/dev/null; then
+    # distrobox-export fait une recherche sensible à la casse : on tente le nom
+    # donné puis sa version minuscule (org.wireshark.Wireshark → wireshark).
+    local bas; bas="$(echo "${app##*.}" | tr 'A-Z' 'a-z')"
+    if dans_box "distrobox-export --app '$app' || distrobox-export --app '$bas'" 2>/dev/null; then
       ok "appli « $app » exportée"
-      ranger_dans_arsenal "${app}.desktop" "kali-${app}.desktop"
+      # retrouve le .desktop réellement créé (ex: kali-org.wireshark.Wireshark.desktop)
+      local cree; cree="$(ls -t "$APPS"/kali-*.desktop 2>/dev/null | head -1)"
+      [ -n "$cree" ] && ranger_dans_arsenal "$(basename "$cree")"
     else
       die "export échoué pour « $app » (nom du .desktop ? essaie : shadow arsenal enter puis ls /usr/share/applications)"
     fi

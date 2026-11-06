@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Metasploit
+Name[fr]=Metasploit
+GenericName=Framework d'exploitation
+Comment=Console Metasploit (Arsenal Kali, conteneur isolé)
+Comment[fr]=Console Metasploit (Arsenal Kali, conteneur isolé)
+Exec=gnome-terminal --title=Metasploit·Arsenal -- bash -lc "shadow arsenal run msfconsole"
+Icon=metasploit-framework
+Terminal=false
+Categories=System;Security;
+Keywords=metasploit;msf;exploit;pentest;arsenal;kali;

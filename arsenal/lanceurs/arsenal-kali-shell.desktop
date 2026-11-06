@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Arsenal Kali
+Name[fr]=Arsenal Kali
+GenericName=Shell Kali
+Comment=Shell Kali Linux — tous les outils de l'arsenal (conteneur isolé)
+Comment[fr]=Shell Kali Linux — tous les outils de l'arsenal (conteneur isolé)
+Exec=gnome-terminal --title=Arsenal·Kali -- bash -lc "shadow arsenal enter"
+Icon=/home/jordan/.local/share/icons/distrobox/kali.png
+Terminal=false
+Categories=Security;System;
+Keywords=kali;arsenal;shell;pentest;terminal;hacking;
