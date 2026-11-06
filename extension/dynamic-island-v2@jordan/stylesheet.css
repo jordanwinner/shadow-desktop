@@ -423,3 +423,275 @@
   font-size: 9px; font-weight: 800;
   border-radius: 999px; padding: 0 5px;
 }
+
+/* =====================================================================
+   v3 — finition des pages (surcharge les regles plus haut)
+   ===================================================================== */
+
+/* liseré d'activite : discret, neutre (plus de fond rouge) */
+.di-card.new, .theme-oled .di-card.new, .theme-graphite .di-card.new, .theme-purple .di-card.new {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 20px;
+  box-shadow: none;
+}
+
+/* titres de section communs */
+.di-sys-title { color: #ffffff; font-size: 13px; font-weight: 700; }
+
+/* --- calendrier --- */
+.di-cal-left { width: 96px; padding-left: 6px; }
+.di-cal-month { font-size: 12px; font-weight: 800; letter-spacing: 1px; }
+.di-cal-day { font-size: 44px; font-weight: 800; letter-spacing: -1px; }
+.di-cal-wday { color: rgba(255, 255, 255, 0.55); font-size: 12px; font-weight: 600; }
+.di-cal-grid { spacing: 2px; }
+.di-cal-row { spacing: 4px; }
+.di-cal-cell { width: 34px; height: 16px; font-size: 11px; font-weight: 600; font-feature-settings: "tnum"; }
+.di-cal-head { font-size: 9.5px; font-weight: 800; color: rgba(255, 255, 255, 0.38); }
+.di-cal-cell.today { border-radius: 8px; }
+
+/* --- meteo --- */
+.di-wxc-left { min-width: 150px; padding-left: 6px; }
+.di-wxc-city { color: rgba(255, 255, 255, 0.7); font-size: 12px; font-weight: 700; }
+.di-wxc-temp { font-size: 40px; font-weight: 800; letter-spacing: -1px; }
+.di-wxc-icon { font-size: 32px; }
+.di-wxc-label { color: rgba(255, 255, 255, 0.6); font-size: 12px; }
+.di-wxc-right { spacing: 7px; padding-right: 6px; }
+.di-wxc-k { color: rgba(255, 255, 255, 0.5); font-size: 12px; font-weight: 500; }
+.di-wxc-v { color: #ffffff; font-size: 12px; font-weight: 700; font-feature-settings: "tnum"; }
+
+/* --- systeme --- */
+.di-sys { padding: 0 6px; spacing: 12px; }
+.di-gauge { width: 128px; }
+.di-gauge-val { font-size: 14px; font-feature-settings: "tnum"; }
+
+/* --- controles : lignes facon centre de controle --- */
+.di-ctl { spacing: 8px; padding: 0 2px; }
+.di-ctl-row {
+  background-color: rgba(255, 255, 255, 0.07);
+  border-radius: 16px;
+  padding: 5px 14px 5px 5px;
+  spacing: 10px;
+}
+.di-ctl-row .di-ctl-ico {
+  background-color: rgba(255, 255, 255, 0.12);
+  color: #ffffff; border-radius: 999px; padding: 7px;
+}
+.di-ctl-row .di-ctl-ico:hover { background-color: rgba(255, 255, 255, 0.22); }
+.di-ctl-row .slider {
+  -barlevel-height: 6px;
+  -barlevel-background-color: rgba(255, 255, 255, 0.16);
+  -barlevel-active-background-color: #ffffff;
+  -slider-handle-radius: 8px;
+  color: #ffffff;
+  height: 22px;
+}
+.di-ctl-val { color: #ffffff; font-size: 12px; font-weight: 700; min-width: 44px; text-align: right; font-feature-settings: "tnum"; }
+.di-ctl-pills { spacing: 8px; }
+.di-ctl-wbtn {
+  color: rgba(255, 255, 255, 0.9);
+  background-color: rgba(255, 255, 255, 0.07);
+  border-radius: 14px; padding: 8px 10px;
+  font-size: 11.5px; font-weight: 600;
+}
+.di-ctl-wbtn:hover { background-color: rgba(255, 255, 255, 0.14); }
+.di-ctl-wbtn.on { background-color: rgba(10, 132, 255, 0.35); color: #ffffff; }
+.di-pill-in { spacing: 7px; }
+
+/* --- focus --- */
+.di-focus { spacing: 8px; }
+.di-focus-tab { padding: 4px 16px; font-size: 11.5px; }
+.di-focus-tab.active { background-color: rgba(191, 90, 242, 0.42); }
+.di-focus-time {
+  font-family: "Inter Display", "Inter", sans-serif;
+  font-size: 44px; font-weight: 800; letter-spacing: -1px;
+  font-feature-settings: "tnum";
+}
+.di-focus-track { background-color: rgba(255, 255, 255, 0.12); border-radius: 999px; }
+.di-focus-fill { background-color: #bf5af2; border-radius: 999px; }
+.di-focus-ctr { spacing: 12px; }
+
+/* --- a faire --- */
+.di-todo { spacing: 8px; padding: 0 6px; }
+.di-todo-count { color: rgba(255, 255, 255, 0.55); font-size: 12px; }
+.di-todo-list { spacing: 4px; }
+.di-todo-row { background-color: rgba(255, 255, 255, 0.05); border-radius: 12px; padding: 6px 10px; }
+.di-todo-row:hover { background-color: rgba(255, 255, 255, 0.10); }
+.di-todo-check { color: rgba(255, 255, 255, 0.55); font-size: 14px; }
+.di-todo-check.done { color: #30d158; }
+.di-todo-text { font-size: 12.5px; }
+
+/* --- etagere --- */
+.di-shelf { padding: 0 6px; spacing: 8px; }
+.di-shelf-row { background-color: rgba(255, 255, 255, 0.05); border-radius: 12px; padding: 4px 8px; }
+.di-ctl-note { color: rgba(255, 255, 255, 0.45); font-size: 12px; font-style: normal; }
+
+/* --- claude --- */
+.di-cc { spacing: 8px; padding: 0 6px; }
+.di-cc-head { spacing: 8px; }
+.di-cc-glyph { color: #ff8a3d; font-size: 18px; font-weight: 800; }
+.di-cc-title { font-size: 14px; font-weight: 800; }
+.di-cc-state { padding: 3px 10px; font-size: 11px; spacing: 6px; }
+.di-cc-proj { color: rgba(255, 255, 255, 0.55); font-size: 12px; font-feature-settings: "tnum"; }
+.di-cc-box {
+  background-color: rgba(255, 255, 255, 0.06);
+  border-radius: 12px; padding: 8px 12px; spacing: 10px;
+}
+.di-cc-tool { font-size: 12px; font-weight: 800; color: #ffffff; }
+.di-cc-tool.cc-run { color: #ff9f5a; }
+.di-cc-tool.cc-think { color: #8ab4ff; }
+.di-cc-tool.cc-wait { color: #ffcc4d; }
+.di-cc-tool.cc-done { color: #30d158; }
+.di-cc-detail {
+  color: rgba(255, 255, 255, 0.78); font-size: 11.5px;
+  font-family: "JetBrainsMono Nerd Font", monospace;
+}
+.di-cc-add { color: #30d158; font-size: 11.5px; font-weight: 800; }
+.di-cc-del { color: #ff6961; font-size: 11.5px; font-weight: 800; }
+.di-cc-state.cc-run { background-color: rgba(255, 138, 61, 0.18); color: #ff9f5a; }
+.di-cc-state.cc-run .di-cc-dot { background-color: #ff9f5a; box-shadow: 0 0 6px 1px rgba(255, 138, 61, 0.8); }
+
+/* focus : plus compact pour tenir au-dessus de la barre de navigation */
+.di-focus { spacing: 6px; }
+.di-focus-tab { padding: 3px 16px; }
+.di-focus-time { font-size: 38px; }
+.di-focus-ctr .di-cbtn { padding: 5px; }
+.di-focus-ctr .di-cbtn-main { padding: 6px; }
+
+/* --- a faire : liste editable --- */
+.di-todo { spacing: 7px; }
+.di-todo-head { spacing: 8px; }
+.di-todo-clear {
+  background-color: transparent; color: rgba(255, 255, 255, 0.5);
+  font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+}
+.di-todo-clear:hover { background-color: rgba(255, 255, 255, 0.10); color: #ffffff; }
+.di-todo-scroll { max-height: 74px; }
+.di-todo-list { spacing: 3px; }
+.di-todo-row {
+  background-color: rgba(255, 255, 255, 0.05);
+  border-radius: 11px; padding: 2px 6px 2px 4px; spacing: 6px;
+}
+.di-todo-row:hover { background-color: rgba(255, 255, 255, 0.09); }
+.di-todo-check { color: rgba(255, 255, 255, 0.55); padding: 4px; border-radius: 999px; width: auto; }
+.di-todo-check:hover { color: #ffffff; background-color: rgba(255, 255, 255, 0.10); }
+.di-todo-check.done { color: #30d158; }
+.di-todo-text { color: #f2f2f7; font-size: 12.5px; }
+.di-todo-text.done { color: rgba(255, 255, 255, 0.38); }
+.di-todo-del { color: rgba(255, 255, 255, 0.22); padding: 4px; border-radius: 999px; }
+.di-todo-row:hover .di-todo-del { color: rgba(255, 255, 255, 0.6); }
+.di-todo-del:hover { color: #ff6961; background-color: rgba(255, 105, 97, 0.14); }
+.di-todo-add { spacing: 6px; }
+.di-todo-entry {
+  background-color: rgba(255, 255, 255, 0.07);
+  border: 1px solid transparent;
+  border-radius: 11px; padding: 5px 10px;
+  color: #ffffff; font-size: 12.5px;
+  caret-color: #0a84ff; selection-background-color: rgba(10, 132, 255, 0.45);
+}
+.di-todo-entry:hover { background-color: rgba(255, 255, 255, 0.10); }
+.di-todo-entry.editing { border: 1px solid rgba(10, 132, 255, 0.7); background-color: rgba(255, 255, 255, 0.10); }
+.di-todo-entry StLabel.hint-text { color: rgba(255, 255, 255, 0.35); }
+.di-todo-plus { background-color: rgba(10, 132, 255, 0.85); color: #ffffff; border-radius: 11px; padding: 6px; }
+.di-todo-plus:hover { background-color: #0a84ff; }
+
+/* --- paroles --- */
+.di-ly { spacing: 1px; padding: 2px 0; }
+.di-ly-line { text-align: center; }
+.di-ly-line.prev, .di-ly-line.next { color: rgba(255, 255, 255, 0.32); font-size: 11.5px; font-weight: 600; }
+.di-ly-line.cur { color: #ffffff; font-size: 14.5px; font-weight: 800; }
+.di-m-title.lyric { color: #ffffff; font-size: 11.5px; font-weight: 700; }
+
+/* bouton Paroles du lecteur */
+.di-ly-toggle {
+  color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(255, 255, 255, 0.06);
+  border-radius: 999px; padding: 4px 10px;
+  font-size: 11px; font-weight: 700;
+}
+.di-ly-toggle:hover { background-color: rgba(255, 255, 255, 0.12); color: #ffffff; }
+.di-ly-toggle.on { color: #ffffff; background-color: rgba(255, 255, 255, 0.16); }
+
+/* cle de sol = interrupteur des paroles */
+.di-ly-toggle { padding: 2px 9px; border-radius: 999px; background-color: transparent; }
+.di-ly-clef { font-family: "Noto Music", "FreeSerif", serif; font-size: 20px; color: rgba(255, 255, 255, 0.35); }
+.di-ly-toggle:hover .di-ly-clef { color: rgba(255, 255, 255, 0.75); }
+.di-ly-toggle.on { background-color: rgba(255, 255, 255, 0.12); }
+.di-ly-toggle.on .di-ly-clef { color: #ffffff; }
+
+/* reglage de synchronisation des paroles */
+.di-ly-sync { spacing: 2px; padding-left: 4px; }
+.di-ly-nudge { color: rgba(255, 255, 255, 0.55); background-color: transparent; padding: 4px; border-radius: 999px; }
+.di-ly-nudge:hover { color: #ffffff; background-color: rgba(255, 255, 255, 0.12); }
+.di-ly-off { color: rgba(255, 255, 255, 0.55); font-size: 10.5px; font-weight: 700; min-width: 46px; text-align: center; font-feature-settings: "tnum"; }
+
+/* =====================================================================
+   ÉCLIPSE — finition premium (accent violet cohérent + verre)
+   Surcharge tout ce qui reste blanc/bleu iOS quand le thème Éclipse
+   est actif. Les autres thèmes gardent leur rendu.
+   Accent #7C6CFF · Aura #B7A9FF/#D9D2FF · Jade #4ADE9B · Braise #FF4D8D
+   ===================================================================== */
+
+/* — profondeur / verre : liseré lumineux + ombre douce colorée — */
+.di-pill.theme-eclipse.exp {
+  border: 1px solid rgba(183, 169, 255, 0.16);
+  box-shadow: 0 14px 40px 6px rgba(6, 6, 12, 0.72), 0 0 0 1px rgba(124, 108, 255, 0.10);
+}
+.di-panel.theme-eclipse {
+  border: 1px solid rgba(183, 169, 255, 0.16);
+  box-shadow: 0 16px 44px 8px rgba(6, 6, 12, 0.72);
+}
+.theme-eclipse .di-card.new {
+  border: 1px solid rgba(124, 108, 255, 0.55);
+  box-shadow: 0 0 12px 1px rgba(124, 108, 255, 0.30);
+}
+
+/* — barre de navigation — */
+.theme-eclipse .di-nav-btn.active {
+  color: #ffffff;
+  background-color: rgba(124, 108, 255, 0.30);
+}
+.theme-eclipse .di-nav-btn:hover { background-color: rgba(183, 169, 255, 0.12); }
+.theme-eclipse .di-nav-btn.new { color: #B7A9FF; }
+.theme-eclipse .di-nav-count { background-color: #FF4D8D; }
+.theme-eclipse .di-badge { background-color: #7C6CFF; }
+
+/* — lecteur : progression + pochette en violet — */
+.theme-eclipse .di-prog-fill { background-color: #B7A9FF; }
+.theme-eclipse .di-prog:hover { background-color: rgba(183, 169, 255, 0.30); }
+.theme-eclipse .di-mc-art { border: 1px solid rgba(183, 169, 255, 0.18); }
+.theme-eclipse .di-cbtn-main { background-color: rgba(124, 108, 255, 0.28); }
+.theme-eclipse .di-cbtn-main:hover { background-color: rgba(124, 108, 255, 0.42); }
+.theme-eclipse .di-m-lyric { color: #B7A9FF; }
+
+/* — contrôles : curseurs + tuiles en violet — */
+.theme-eclipse .di-ctl-row .slider {
+  -barlevel-active-background-color: #7C6CFF;
+  -barlevel-background-color: rgba(183, 169, 255, 0.16);
+  color: #ffffff;
+}
+.theme-eclipse .di-ctl-row .di-ctl-ico { background-color: rgba(124, 108, 255, 0.18); }
+.theme-eclipse .di-ctl-row .di-ctl-ico:hover { background-color: rgba(124, 108, 255, 0.34); }
+.theme-eclipse .di-ctl-step:hover { background-color: rgba(124, 108, 255, 0.40); }
+.theme-eclipse .di-ctl-wbtn:hover { background-color: rgba(183, 169, 255, 0.16); }
+.theme-eclipse .di-ctl-wbtn.on { background-color: rgba(124, 108, 255, 0.40); color: #ffffff; }
+
+/* — focus / minuteur — */
+.theme-eclipse .di-focus-fill { background-color: #7C6CFF; }
+.theme-eclipse .di-focus-tab.active { background-color: rgba(124, 108, 255, 0.45); }
+
+/* — à faire — */
+.theme-eclipse .di-todo-count { color: #B7A9FF; }
+.theme-eclipse .di-todo-check { color: rgba(183, 169, 255, 0.65); }
+.theme-eclipse .di-todo-check.done { color: #4ADE9B; }
+.theme-eclipse .di-todo-plus { background-color: rgba(124, 108, 255, 0.85); }
+.theme-eclipse .di-todo-plus:hover { background-color: #7C6CFF; }
+.theme-eclipse .di-todo-entry { caret-color: #7C6CFF; selection-background-color: rgba(124, 108, 255, 0.45); }
+.theme-eclipse .di-todo-entry.editing { border: 1px solid rgba(124, 108, 255, 0.7); }
+
+/* — étagère / claude : touches d'accent — */
+.theme-eclipse .di-shelf-btn:hover { background-color: rgba(124, 108, 255, 0.34); }
+.theme-eclipse .di-shelf-msg { color: #4ADE9B; }
+.theme-eclipse .di-cc-tag { color: #D9D2FF; background-color: rgba(124, 108, 255, 0.20); }
+
+/* — météo / calendrier : accent froid remplacé par l'aura — */
+.theme-eclipse .di-cal-wday { color: rgba(183, 169, 255, 0.55); }
