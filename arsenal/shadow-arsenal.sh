@@ -52,9 +52,15 @@ declare -A PACKS_FR=(
 )
 ORDRE=(base top web recon vuln passwords reverse exploit wireless sniff forensics post crypto full)
 
+# PATH sain : certains arsenaux installent un /usr/local/bin/rev qui masque le
+# rev d'util-linux dont distrobox-enter se sert en interne → sans ça, l'entrée
+# dans la box échoue (exec: 127). On remet /usr/bin en tête, seulement pour db.
+DB(){ PATH="/usr/bin:/bin:$PATH" distrobox "$@"; }
+
 besoin(){ command -v "$1" >/dev/null 2>&1 || die "« $1 » absent. Installe-le : sudo apt install -y distrobox podman"; }
-box_existe(){ distrobox list 2>/dev/null | grep -qw "$BOX"; }
-dans_box(){ distrobox enter "$BOX" -- bash -lc "$1"; }
+box_existe(){ DB list 2>/dev/null | grep -qw "$BOX"; }
+# non-interactif : bash explicite du conteneur, sans sourcer les rc de l'hôte
+dans_box(){ DB enter "$BOX" -- /usr/bin/bash -c "$1"; }
 
 exiger_box(){
   box_existe || die "La box « $BOX » n'existe pas. Lance d'abord : shadow arsenal setup"
@@ -72,7 +78,16 @@ cmd_setup(){
     ok "box « $BOX » créée"
   fi
   info "initialisation (première entrée, configuration distrobox)…"
-  dans_box "true"
+  dans_box "true" || true
+  # auto-réparation sudo : si l'init distrobox a échoué, on pose la règle NOPASSWD
+  if ! dans_box "sudo -n true" 2>/dev/null; then
+    info "configuration de sudo sans mot de passe…"
+    podman exec --user root "$BOX" bash -c '
+      command -v sudo >/dev/null || { apt-get update -qq && apt-get install -y -qq sudo >/dev/null 2>&1; }
+      printf "%s ALL=(ALL) NOPASSWD:ALL\n" "'"$USER"'" > /etc/sudoers.d/distrobox-"'"$USER"'"
+      chmod 440 /etc/sudoers.d/distrobox-"'"$USER"'"' >/dev/null 2>&1 \
+      && ok "sudo configuré" || info "sudo non configuré (à vérifier)"
+  fi
   ok "box prête"
   info "mise en place des dépôts et d'un socle minimal…"
   dans_box "sudo apt-get update -qq && sudo apt-get install -y -qq kali-linux-core >/dev/null 2>&1 || true"
@@ -122,8 +137,8 @@ cmd_update(){
 }
 
 # ── entrer / lancer une commande ───────────────────────────────────────────
-cmd_enter(){ exiger_box; exec distrobox enter "$BOX"; }
-cmd_run(){ exiger_box; [ "$#" -ge 1 ] || die "shadow arsenal run <commande>"; exec distrobox enter "$BOX" -- "$@"; }
+cmd_enter(){ exiger_box; exec env PATH="/usr/bin:/bin:$PATH" distrobox enter "$BOX"; }
+cmd_run(){ exiger_box; [ "$#" -ge 1 ] || die "shadow arsenal run <commande>"; exec env PATH="/usr/bin:/bin:$PATH" distrobox enter "$BOX" -- "$@"; }
 
 # ── export d'une appli Kali vers la grille GNOME (dossier Arsenal) ─────────
 cmd_export(){
