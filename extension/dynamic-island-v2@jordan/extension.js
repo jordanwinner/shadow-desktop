@@ -3401,13 +3401,28 @@ export default class DynamicIslandV2 extends Extension {
     _control(method) {
         if (!this._current) return;
         try { this._bus.call_sync(this._current, OBJ, PLAYER_IFACE, method, null, null, Gio.DBusCallFlags.NONE, 500, null); } catch (_e) {}
-        this._tick();
+        this._scanMpris();
+        this._refresh();
     }
 
     _tick() {
         if (!this._island) return;
         if (this._settings && this._settings.get_boolean('island-approvals') && (this._heartTick++ % 5) === 0) this._touchFlag();
         if (this._flashId) return;
+        // Le scan MPRIS fait des appels D-Bus SYNCHRONES (bloquants). On ne les
+        // lance PAS pendant le survol / l'expansion / le panneau (sinon saccades
+        // au moment ou l'utilisateur choisit), et on les espace (1 tick sur 2)
+        // au repos. _control() force un scan immediat apres une action media.
+        const busy = this._island.hover || this._expanded || this._panelOpen || (this._menu && this._menu.isOpen);
+        this._mprisDiv = ((this._mprisDiv | 0) + 1) & 1;
+        if (!busy && this._mprisDiv === 0) this._scanMpris();
+        this._checkIdleHide();
+        this._refresh();
+        this._maybeBlink();
+    }
+
+    // scan MPRIS (synchrone) : met a jour _current / _isMedia / _track
+    _scanMpris() {
         let chosen = null, meta = null, playing = false;
         for (const name of this._players()) {
             const st = this._get(name, 'PlaybackStatus');
@@ -3441,9 +3456,6 @@ export default class DynamicIslandV2 extends Extension {
             }
             if (playing) this._wake();
         }
-        this._checkIdleHide();
-        this._refresh();
-        this._maybeBlink();
     }
 
     _maybeBlink() {
