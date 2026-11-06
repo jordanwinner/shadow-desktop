@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Burp Suite
+Name[fr]=Burp Suite
+GenericName=Proxy d'audit web
+Comment=Burp Suite — proxy d'interception et scanner web (Arsenal Kali)
+Comment[fr]=Burp Suite — proxy d'interception et scanner web (Arsenal Kali)
+Exec=/home/jordan/.local/bin/shadow arsenal run burpsuite
+Icon=burpsuite
+Terminal=false
+Categories=System;Security;
+Keywords=burp;proxy;web;pentest;arsenal;kali;intercept;
+StartupNotify=true

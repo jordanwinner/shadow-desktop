@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=OWASP ZAP
+Name[fr]=OWASP ZAP
+GenericName=Scanner de vulnérabilités web
+Comment=OWASP ZAP — proxy et scanner web open source (Arsenal Kali)
+Comment[fr]=OWASP ZAP — proxy et scanner web open source (Arsenal Kali)
+Exec=/home/jordan/.local/bin/shadow arsenal run zaproxy
+Icon=kali-zaproxy
+Terminal=false
+Categories=System;Security;
+Keywords=zap;owasp;proxy;web;pentest;arsenal;kali;scanner;
+StartupNotify=true
