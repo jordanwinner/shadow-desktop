@@ -89,6 +89,10 @@ cmd_setup(){
       && ok "sudo configuré" || info "sudo non configuré (à vérifier)"
   fi
   ok "box prête"
+  # podman rootless n'a pas de route IPv6 : sans ça, apt tente l'IPv6 des miroirs
+  # Kali et échoue (« réseau non accessible »). On force IPv4 une fois pour toutes.
+  dans_box "echo 'Acquire::ForceIPv4 \"true\";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4 >/dev/null" \
+    && ok "apt forcé en IPv4 (podman rootless sans IPv6)"
   info "mise en place des dépôts et d'un socle minimal…"
   dans_box "sudo apt-get update -qq && sudo apt-get install -y -qq kali-linux-core >/dev/null 2>&1 || true"
   ok "socle Kali installé"
