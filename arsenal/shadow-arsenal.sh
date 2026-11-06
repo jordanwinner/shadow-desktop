@@ -10,6 +10,10 @@ BOX="${SHADOW_ARSENAL_BOX:-kali}"
 IMAGE="${SHADOW_ARSENAL_IMAGE:-docker.io/kalilinux/kali-rolling:latest}"
 APPS="$HOME/.local/share/applications"
 FOLDER_PATH="/org/gnome/desktop/app-folders/folders/Arsenal"
+# fichier d'activite lu par l'ilot (affichage « en direct » dans la pastille)
+ACTIVITE="${XDG_STATE_HOME:-$HOME/.local/state}/shadow-os/arsenal-activity"
+activite_debut(){ mkdir -p "$(dirname "$ACTIVITE")" 2>/dev/null; printf '%s\n' "$1" > "$ACTIVITE" 2>/dev/null || true; }
+activite_fin(){ rm -f "$ACTIVITE" 2>/dev/null || true; }
 
 C_T=$'\033[1;35m'; C_OK=$'\033[32m'; C_ERR=$'\033[31m'; C_DIM=$'\033[2m'; C_RST=$'\033[0m'
 titre(){ printf '%s▸ %s%s\n' "$C_T" "$*" "$C_RST"; }
@@ -121,6 +125,7 @@ cmd_install(){
     metas+=("${PACKS[$k]}")
   done
   titre "Installation : $* "
+  activite_debut "⬇ pack $1"; trap activite_fin EXIT INT TERM
   dans_box "sudo apt-get update -qq"
   for i in "$@"; do
     info "pack « $i » → ${PACKS[$i]} (${PACKS_FR[$i]})"
@@ -128,6 +133,7 @@ cmd_install(){
       && ok "pack « $i » installé" || die "échec sur le pack « $i »"
   done
   echo
+  activite_fin; trap - EXIT INT TERM
   info "Exporter les applis graphiques dans la grille : shadow arsenal export <appli>"
   info "Ou simplement entrer dans Kali : shadow arsenal enter"
 }
@@ -136,13 +142,25 @@ cmd_install(){
 cmd_update(){
   exiger_box
   titre "Mise à jour de l'arsenal Kali"
+  activite_debut "⬇ MàJ Kali"; trap activite_fin EXIT INT TERM
   dans_box "sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get -y full-upgrade && sudo apt-get -y autoremove --purge && sudo apt-get clean"
+  activite_fin; trap - EXIT INT TERM
   ok "Kali à jour"
 }
 
 # ── entrer / lancer une commande ───────────────────────────────────────────
-cmd_enter(){ exiger_box; exec env PATH="/usr/bin:/bin:$PATH" distrobox enter "$BOX"; }
-cmd_run(){ exiger_box; [ "$#" -ge 1 ] || die "shadow arsenal run <commande>"; exec env PATH="/usr/bin:/bin:$PATH" distrobox enter "$BOX" -- "$@"; }
+cmd_enter(){
+  exiger_box
+  activite_debut "⚔ Kali"; trap activite_fin EXIT INT TERM
+  env PATH="/usr/bin:/bin:$PATH" distrobox enter "$BOX"
+  activite_fin; trap - EXIT INT TERM
+}
+cmd_run(){
+  exiger_box; [ "$#" -ge 1 ] || die "shadow arsenal run <commande>"
+  activite_debut "⚔ $1"; trap activite_fin EXIT INT TERM
+  env PATH="/usr/bin:/bin:$PATH" distrobox enter "$BOX" -- "$@"
+  activite_fin; trap - EXIT INT TERM
+}
 
 # ── export d'une appli Kali vers la grille GNOME (dossier Arsenal) ─────────
 cmd_export(){

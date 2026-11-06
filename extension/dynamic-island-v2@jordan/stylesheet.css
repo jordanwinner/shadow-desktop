@@ -695,3 +695,26 @@
 
 /* — météo / calendrier : accent froid remplacé par l'aura — */
 .theme-eclipse .di-cal-wday { color: rgba(183, 169, 255, 0.55); }
+
+/* =====================================================================
+   ACTIVITÉ EN DIRECT (pastille repliée, façon iPhone)
+   ===================================================================== */
+.di-live { spacing: 7px; }
+.di-live-dot { border-radius: 999px; background-color: #7C6CFF; }
+.di-live-icon { color: #ffffff; }
+.di-live-text {
+  color: #ffffff; font-weight: 800; font-size: 13px;
+  font-feature-settings: "tnum"; letter-spacing: 0.2px;
+}
+.di-live.live-focus .di-live-dot   { background-color: #B7A9FF; box-shadow: 0 0 8px 1px rgba(124, 108, 255, 0.9); }
+.di-live.live-focus .di-live-icon  { color: #B7A9FF; }
+.di-live.live-break .di-live-dot   { background-color: #4ADE9B; box-shadow: 0 0 8px 1px rgba(74, 222, 155, 0.8); }
+.di-live.live-break .di-live-icon  { color: #4ADE9B; }
+.di-live.live-charge .di-live-dot  { background-color: #4ADE9B; box-shadow: 0 0 8px 1px rgba(74, 222, 155, 0.8); }
+.di-live.live-charge .di-live-icon { color: #4ADE9B; }
+.di-live.live-arsenal .di-live-dot { background-color: #FF4D8D; box-shadow: 0 0 8px 1px rgba(255, 77, 141, 0.85); }
+.di-live.live-arsenal .di-live-icon{ color: #FF8AB4; }
+
+/* — bascules du centre de contrôle (Wi-Fi / Bluetooth / Notifs) — */
+.di-ctl-toggle { spacing: 6px; }
+.di-ctl-toggle .di-pill-in { spacing: 7px; }

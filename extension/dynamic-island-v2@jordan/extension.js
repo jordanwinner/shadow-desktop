@@ -2,6 +2,7 @@ import St from 'gi://St';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Clutter from 'gi://Clutter';
+import Shell from 'gi://Shell';
 import Soup from 'gi://Soup?version=3.0';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -25,7 +26,7 @@ const PAD_X = 16;           // padding horizontal de la pastille (x2) + bordure
 const MAX_W = 560;
 const H_IDLE = 30, H_MEDIA = 34, H_NOTIF = 56;
 // taille de la carte deployee (survol) par vue
-const EXP_SIZE = {home: [492, 150], calendar: [404, 140], weather: [404, 124], media: [420, 160], system: [420, 132], controls: [420, 186], focus: [404, 156], todo: [404, 180], claude: [420, 160], shelf: [420, 180]};
+const EXP_SIZE = {home: [492, 150], calendar: [492, 140], weather: [492, 124], media: [492, 160], system: [492, 132], controls: [492, 206], focus: [492, 170], todo: [492, 176], claude: [492, 146], shelf: [492, 170]};
 // barre de navigation sous la carte : [vue, icone symbolique | glyphe, libelle]
 const NAV = {
     home: ['go-home-symbolic', 'Accueil'], media: ['audio-x-generic-symbolic', 'Musique'],
@@ -72,6 +73,7 @@ const OPACITIES = [100, 85, 70, 55];
 const H_HIDDEN = 6, W_HIDDEN = 72;
 const HOVER_IN_MS = 200, HOVER_OUT_MS = 450;
 const PROG_W = 236;
+const FOCUS_BAR_W = 220;
 const DOTS_H = 36;          // hauteur ajoutee sous la carte pour la barre de navigation
 const SHELF_MAX = 50;
 
@@ -230,8 +232,10 @@ export default class DynamicIslandV2 extends Extension {
             if (key === 'card-glow' && !this._settings.get_boolean('card-glow')) this._clearGlow();
             if (key === 'lyrics') {
                 this._lyrics = null; this._lyricsFor = null;
-                if (this._settings.get_boolean('lyrics') && this._isMedia && this._track)
+                if (this._settings.get_boolean('lyrics') && this._isMedia && this._track) {
+                    this._lyricsFor = `${this._track.title}|${this._track.artist}`;
                     this._fetchLyrics(this._track.title, this._track.artist, Math.round(this._track.length / 1e6));
+                }
             }
             this._refresh(true);
         });
@@ -248,6 +252,18 @@ export default class DynamicIslandV2 extends Extension {
         this._keycastApply();
         this._devCssWatch();
         this._devView();
+        // avance / retour dans le morceau : MPRIS emet « Seeked » -> paroles recalees tout de suite
+        try {
+            this._seekedId = this._bus.signal_subscribe(null, PLAYER_IFACE, 'Seeked', OBJ, null, Gio.DBusSignalFlags.NONE,
+                (_c, sender, _p, _i, _sig, params) => {
+                    try {
+                        this._posBase = Number(params.deepUnpack()[0]);
+                        this._posAt = GLib.get_monotonic_time();
+                        this._lyIdx = -2;
+                        this._lyricTick();
+                    } catch (_e) {}
+                });
+        } catch (_e) {}
     }
 
     // ================= DEVELOPPEMENT =================
@@ -294,6 +310,8 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     disable() {
+        if (this._seekedId) { try { this._bus.signal_unsubscribe(this._seekedId); } catch (_e) {} this._seekedId = 0; }
+        this._todoEditEnd();
         this._devCssCleanup();
         this._haloCleanup();
         this._glowCleanup();
@@ -364,10 +382,19 @@ export default class DynamicIslandV2 extends Extension {
             this._statsBox.add_child(g.box);
             return g;
         });
+        // --- activite en direct (facon iPhone) : minuteur, charge, scan arsenal ---
+        this._liveBox = new St.BoxLayout({style_class: 'di-live', y_align: Clutter.ActorAlign.CENTER, visible: false});
+        this._liveDot = new St.Widget({style_class: 'di-live-dot', y_align: Clutter.ActorAlign.CENTER});
+        this._liveDot.set_size(7, 7);
+        this._liveIcon = new St.Icon({style_class: 'di-live-icon', icon_size: 13, y_align: Clutter.ActorAlign.CENTER});
+        this._liveText = new St.Label({style_class: 'di-live-text', y_align: Clutter.ActorAlign.CENTER});
+        this._liveBox.add_child(this._liveDot);
+        this._liveBox.add_child(this._liveIcon);
+        this._liveBox.add_child(this._liveText);
         this._badge = new St.Label({style_class: 'di-badge', y_align: Clutter.ActorAlign.CENTER});
         this._shelfBadge = new St.Label({style_class: 'di-shelf-badge', y_align: Clutter.ActorAlign.CENTER, visible: false});
         this._shelfBadgeM = new St.Label({style_class: 'di-shelf-badge', y_align: Clutter.ActorAlign.CENTER, visible: false});
-        for (const w of [this._clock, this._sep, this._wxBox, this._quoteBox, this._mascotBox, this._statsBox, this._badge, this._shelfBadge]) this._idleBox.add_child(w);
+        for (const w of [this._liveBox, this._clock, this._sep, this._wxBox, this._quoteBox, this._mascotBox, this._statsBox, this._badge, this._shelfBadge]) this._idleBox.add_child(w);
 
         // --- Vue media compacte : pochette ronde ... visualiseur ---
         this._mediaBox = new St.BoxLayout({style_class: 'di-media', y_align: Clutter.ActorAlign.CENTER});
@@ -686,6 +713,16 @@ export default class DynamicIslandV2 extends Extension {
         if (this._kcRow) { Main.layoutManager.removeChrome(this._kcRow); this._kcRow.destroy(); this._kcRow = null; this._kcChips = null; }
     }
 
+    // ravive une couleur (pochette) : augmente la saturation et garantit assez de
+    // luminosite pour un degrade vivant plutot que terne/boueux.
+    _vivid(c, k = 0.5, minLum = 70) {
+        const mid = (Math.max(...c) + Math.min(...c)) / 2;
+        let out = c.map(v => Math.round(Math.max(0, Math.min(255, v + (v - mid) * k))));
+        const lum = 0.299 * out[0] + 0.587 * out[1] + 0.114 * out[2];
+        if (lum < minLum) { const f = minLum / Math.max(lum, 1); out = out.map(v => Math.round(Math.min(255, v * f))); }
+        return out;
+    }
+
     // ================= APPARENCE =================
     _applyLook() {
         if (!this._island) return;
@@ -698,12 +735,13 @@ export default class DynamicIslandV2 extends Extension {
             actor.add_style_class_name(`theme-${id}`);
             let st = `background-color: rgba(${r}, ${g}, ${b}, ${a.toFixed(2)});`;
             if (actor === this._island && this._lookKey) {
-                // degrade de fond tire de la pochette (carte media deployee)
-                const c = this._lookKey.split(',').map(Number);
+                // degrade de fond tire de la pochette (carte media deployee) :
+                // couleur ravivee en haut, fondu profond vers la base Eclipse en bas.
+                const c = this._vivid(this._lookKey.split(',').map(Number), 0.55);
                 const mix = k => [r, g, b].map((v, i) => Math.round(v + (c[i] - v) * k)).join(', ');
                 st += ` background-gradient-direction: vertical;` +
-                    ` background-gradient-start: rgba(${mix(0.5)}, ${a.toFixed(2)});` +
-                    ` background-gradient-end: rgba(${mix(0.1)}, ${a.toFixed(2)});`;
+                    ` background-gradient-start: rgba(${mix(0.66)}, ${a.toFixed(2)});` +
+                    ` background-gradient-end: rgba(${mix(0.04)}, ${a.toFixed(2)});`;
             }
             actor.set_style(st);
         }
@@ -756,11 +794,11 @@ export default class DynamicIslandV2 extends Extension {
         if (this._state === 'exp') {
             [w, h] = EXP_SIZE[this._viewName()];
             // la carte média s'agrandit quand des paroles synchronisées sont dispo
-            if (this._viewName() === 'media' && this._lyrics && this._lyrics.lines && this._lyrics.lines.length) h += 34;
+            if (this._viewName() === 'media' && this._hasLyrics()) h += 62;
             h += DOTS_H;
         }
         else if (this._state === 'notif') [w, h] = [420, H_NOTIF];
-        else if (this._state === 'media') [w, h] = [230, H_MEDIA];
+        else if (this._state === 'media') [w, h] = [this._hasLyrics() ? 360 : 230, H_MEDIA];
         else if (this._state === 'hidden') [w, h] = [W_HIDDEN, H_HIDDEN];
         else [w, h] = [this._idleBox.get_preferred_width(-1)[1] + PAD_X * 2 + 2, H_IDLE];
         w = Math.min(MAX_W, Math.max(this._state === 'hidden' ? W_HIDDEN : 110, Math.round(w)));
@@ -803,7 +841,7 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     _setExpanded(on, force = false) {
-        if (!on && !force && (this._pinned || this._panelOpen || (this._menu && this._menu.isOpen))) return;
+        if (!on && !force && (this._pinned || this._panelOpen || this._editing || (this._menu && this._menu.isOpen))) return;
         if (on === this._expanded) return;
         if (on) { this._wake(); this._ccMarkSeen(); }
         this._expanded = on;
@@ -988,61 +1026,116 @@ export default class DynamicIslandV2 extends Extension {
         } catch (_e) {}
     }
 
+    // ligne « centre de controle » : [bouton icone] [curseur] [valeur]
+    _ctlSlider(iconName, onIcon) {
+        const row = new St.BoxLayout({style_class: 'di-ctl-row', x_expand: true});
+        const btn = this._mkBtn(iconName, '', onIcon || (() => {}), 'di-ctl-ico');
+        const slider = new Slider(0);
+        slider.x_expand = true;
+        slider.y_align = Clutter.ActorAlign.CENTER;
+        const val = new St.Label({text: '--', style_class: 'di-ctl-val', y_align: Clutter.ActorAlign.CENTER});
+        row.add_child(btn);
+        row.add_child(slider);
+        row.add_child(val);
+        return {row, btn, slider, val, sync: false};
+    }
+
     _buildControlsCard() {
         const col = new St.BoxLayout({style_class: 'di-ctl', ...VERT, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
-        col.add_child(new St.Label({text: 'Contrôles', style_class: 'di-sys-title'}));
 
-        // --- volume ---
-        const volRow = new St.BoxLayout({style_class: 'di-ctl-row', y_align: Clutter.ActorAlign.CENTER});
-        const volMute = this._mkBtn('audio-volume-high-symbolic', '',
-            () => this._sh(['wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', 'toggle'], () => this._ctrlRefresh()), 'di-ctl-ico');
-        const volVal = new St.Label({text: '--', style_class: 'di-ctl-val', x_expand: true, x_align: Clutter.ActorAlign.CENTER});
-        volRow.add_child(volMute);
-        volRow.add_child(this._mkBtn('list-remove-symbolic', '',
-            () => this._sh(['wpctl', 'set-volume', '@DEFAULT_AUDIO_SINK@', '5%-'], () => this._ctrlRefresh()), 'di-ctl-step'));
-        volRow.add_child(volVal);
-        volRow.add_child(this._mkBtn('list-add-symbolic', '',
-            () => this._sh(['wpctl', 'set-volume', '-l', '1.0', '@DEFAULT_AUDIO_SINK@', '5%+'], () => this._ctrlRefresh()), 'di-ctl-step'));
-        col.add_child(volRow);
+        // --- volume (wpctl, plafonne a 100 %) ---
+        const vol = this._ctlSlider('audio-volume-high-symbolic',
+            () => this._sh(['wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', 'toggle'], () => this._ctrlRefresh()));
+        vol.slider.connect('notify::value', () => {
+            if (vol.sync) return;
+            vol.val.set_text(`${Math.round(vol.slider.value * 100)} %`);
+            this._volSet({spk: vol.btn}, vol.slider.value);
+        });
+        col.add_child(vol.row);
 
-        // --- luminosite ---
-        const brightRow = new St.BoxLayout({style_class: 'di-ctl-row', y_align: Clutter.ActorAlign.CENTER});
-        const brightVal = new St.Label({text: '--', style_class: 'di-ctl-val', x_expand: true, x_align: Clutter.ActorAlign.CENTER});
-        brightRow.add_child(new St.Icon({icon_name: 'display-brightness-symbolic', icon_size: 16, style_class: 'di-ctl-ico'}));
-        brightRow.add_child(this._mkBtn('list-remove-symbolic', '', () => this._brightStep('StepDown'), 'di-ctl-step'));
-        brightRow.add_child(brightVal);
-        brightRow.add_child(this._mkBtn('list-add-symbolic', '', () => this._brightStep('StepUp'), 'di-ctl-step'));
-        col.add_child(brightRow);
+        // --- luminosite (gestionnaire du shell, GNOME 49+) ---
+        const bri = this._ctlSlider('display-brightness-symbolic');
+        const scale = Main.brightnessManager ? Main.brightnessManager.globalScale : null;
+        if (scale) {
+            const pull = () => {
+                bri.sync = true;
+                bri.slider.value = scale.value;
+                bri.sync = false;
+                bri.val.set_text(`${Math.round(scale.value * 100)} %`);
+            };
+            bri.slider.connect('notify::value', () => {
+                if (bri.sync) return;
+                scale.value = bri.slider.value;
+                bri.val.set_text(`${Math.round(bri.slider.value * 100)} %`);
+            });
+            try { scale.connectObject('notify::value', pull, bri.slider); } catch (_e) {}
+            pull();
+            col.add_child(bri.row);
+        }
+
+        // --- connectivite : Wi-Fi / Bluetooth / Ne pas deranger (facon centre de controle) ---
+        const conn = new St.BoxLayout({style_class: 'di-ctl-pills', x_expand: true});
+        this._ctlToggles = [];
+        const toggle = (icon, label, onClick) => {
+            const box = new St.BoxLayout({style_class: 'di-pill-in', x_align: Clutter.ActorAlign.CENTER});
+            const ic = new St.Icon({icon_name: icon, icon_size: 15, y_align: Clutter.ActorAlign.CENTER});
+            box.add_child(ic);
+            const l = new St.Label({text: label, y_align: Clutter.ActorAlign.CENTER});
+            box.add_child(l);
+            const b = new St.Button({style_class: 'di-ctl-wbtn di-ctl-toggle', child: box, x_expand: true, can_focus: false});
+            b.connect('clicked', () => { try { onClick(b); } catch (_e) {} });
+            b._icon = ic; b._label = l; b._base = label;
+            conn.add_child(b);
+            this._ctlToggles.push(b);
+            return b;
+        };
+        toggle('network-wireless-symbolic', 'Wi-Fi', b => {
+            const want = !b._on;
+            this._sh(['nmcli', 'radio', 'wifi', want ? 'on' : 'off'], () => this._ctrlRefresh());
+        })._kind = 'wifi';
+        toggle('bluetooth-symbolic', 'Bluetooth', b => {
+            const want = !b._on;
+            this._sh(['rfkill', want ? 'unblock' : 'block', 'bluetooth'], () => this._ctrlRefresh());
+        })._kind = 'bt';
+        toggle('notifications-symbolic', 'Notifs', b => {
+            const want = !b._on;   // _on = notifications affichees
+            this._sh(['gsettings', 'set', 'org.gnome.desktop.notifications', 'show-banners', want ? 'true' : 'false'],
+                () => this._ctrlRefresh());
+        })._kind = 'dnd';
+        col.add_child(conn);
 
         // --- fonds d'ecran ---
         const wd = this._wallDir();
         const next = GLib.build_filenamev([wd, 'wallpaper-next.sh']);
         const dl = GLib.build_filenamev([wd, 'wallpaper-dl.sh']);
         const ctl = GLib.build_filenamev([wd, 'slideshow-ctl.sh']);
-        const wallRow = new St.BoxLayout({style_class: 'di-ctl-row', y_align: Clutter.ActorAlign.CENTER});
-        wallRow.add_child(new St.Icon({icon_name: 'image-x-generic-symbolic', icon_size: 16, style_class: 'di-ctl-ico'}));
+        const wallRow = new St.BoxLayout({style_class: 'di-ctl-pills', x_expand: true});
         this._ctlSlide = null;
+        const pill = (icon, text, cb) => {
+            const box = new St.BoxLayout({style_class: 'di-pill-in'});
+            box.add_child(new St.Icon({icon_name: icon, icon_size: 13, y_align: Clutter.ActorAlign.CENTER}));
+            const l = new St.Label({text, y_align: Clutter.ActorAlign.CENTER});
+            box.add_child(l);
+            const b = new St.Button({style_class: 'di-ctl-wbtn', child: box, x_expand: true, can_focus: false});
+            b.connect('clicked', () => { try { cb(); } catch (_e) {} });
+            b._label = l;
+            wallRow.add_child(b);
+            return b;
+        };
         if (GLib.file_test(next, GLib.FileTest.EXISTS)) {
-            wallRow.add_child(this._mkBtn(null, 'Suivant', () => this._sh(['bash', next, 'all']), 'di-ctl-wbtn'));
-            wallRow.add_child(this._mkBtn(null, '⬇ Fonds', () => {
+            pill('image-x-generic-symbolic', 'Fond suivant', () => this._sh(['bash', next, 'all']));
+            pill('folder-download-symbolic', 'Télécharger', () => {
                 Main.notify('Fonds d\'écran', 'Téléchargement en cours…');
                 this._sh(['bash', dl, 'both', '12'], () => Main.notify('Fonds d\'écran', 'Téléchargement terminé.'));
-            }, 'di-ctl-wbtn'));
-            this._ctlSlide = this._mkBtn(null, '🎞', () => this._slideToggle(ctl), 'di-ctl-wbtn');
-            wallRow.add_child(this._ctlSlide);
+            });
+            this._ctlSlide = pill('media-playlist-shuffle-symbolic', 'Diaporama', () => this._slideToggle(ctl));
         } else {
-            wallRow.add_child(new St.Label({text: 'scripts de fonds non installés', style_class: 'di-ctl-note', x_expand: true}));
+            wallRow.add_child(new St.Label({text: 'Scripts de fonds d\'écran non installés', style_class: 'di-ctl-note', x_expand: true}));
         }
         col.add_child(wallRow);
 
         this._card.add_child(col);
-        this._ctl = {volVal, volMute, brightVal, brightRow};
-    }
-
-    _brightStep(method) {
-        this._sh(['gdbus', 'call', '--session', '--dest', 'org.gnome.SettingsDaemon.Power',
-            '--object-path', '/org/gnome/SettingsDaemon/Power',
-            '--method', `org.gnome.SettingsDaemon.Power.Screen.${method}`], () => this._ctrlRefresh());
+        this._ctl = {vol};
     }
 
     _slideToggle(ctl) {
@@ -1059,32 +1152,63 @@ export default class DynamicIslandV2 extends Extension {
         const c = this._ctl;
         if (!c) return;
         this._sh(['wpctl', 'get-volume', '@DEFAULT_AUDIO_SINK@'], out => {
-            if (!this._ctl) return;
+            if (!this._ctl || this._ctl !== c) return;
             try {
                 const m = out.match(/Volume:\s*([\d.]+)/);
                 const muted = /MUTED/.test(out);
-                if (m) c.volVal.set_text(muted ? 'coupé' : `${Math.round(parseFloat(m[1]) * 100)} %`);
-                c.volMute.child.icon_name = muted ? 'audio-volume-muted-symbolic' : 'audio-volume-high-symbolic';
-            } catch (_e) {}
-        });
-        this._sh(['gdbus', 'call', '--session', '--dest', 'org.gnome.SettingsDaemon.Power',
-            '--object-path', '/org/gnome/SettingsDaemon/Power',
-            '--method', 'org.freedesktop.DBus.Properties.Get',
-            'org.gnome.SettingsDaemon.Power.Screen', 'Brightness'], out => {
-            if (!this._ctl) return;
-            try {
-                const m = out.match(/(-?\d+)/);
-                const val = m ? parseInt(m[1], 10) : -1;
-                if (val < 0) c.brightRow.hide();
-                else { c.brightRow.show(); c.brightVal.set_text(`${val} %`); }
+                const v = m ? Math.max(0, Math.min(1, parseFloat(m[1]))) : null;
+                if (v !== null && !c.vol.slider._dragging) {
+                    c.vol.sync = true;
+                    c.vol.slider.value = v;
+                    c.vol.sync = false;
+                }
+                c.vol.val.set_text(muted ? 'coupé' : (v !== null ? `${Math.round(v * 100)} %` : '--'));
+                c.vol.btn.child.icon_name = muted ? 'audio-volume-muted-symbolic'
+                    : (v !== null && v < 0.34 ? 'audio-volume-low-symbolic'
+                    : (v !== null && v < 0.67 ? 'audio-volume-medium-symbolic' : 'audio-volume-high-symbolic'));
             } catch (_e) {}
         });
         if (this._ctlSlide) {
             this._sh(['systemctl', '--user', 'is-active', 'slideshow.timer'], out => {
                 if (!this._ctlSlide) return;
-                try { this._ctlSlide.child.set_text(out.trim() === 'active' ? '⏸ Diapo' : '🎞 Diapo'); } catch (_e) {}
+                try {
+                    const on = out.trim() === 'active';
+                    this._ctlSlide._label.set_text(on ? 'Diaporama · on' : 'Diaporama');
+                    if (on) this._ctlSlide.add_style_class_name('on'); else this._ctlSlide.remove_style_class_name('on');
+                } catch (_e) {}
             });
         }
+        this._ctlTogglesRefresh();
+    }
+
+    // met a jour l'etat visuel des bascules Wi-Fi / Bluetooth / Notifs
+    _ctlTogglesRefresh() {
+        const ts = this._ctlToggles;
+        if (!ts || !ts.length) return;
+        const set = (kind, on) => {
+            const b = ts.find(x => x._kind === kind);
+            if (!b) return;
+            try {
+                b._on = on;
+                if (on) b.add_style_class_name('on'); else b.remove_style_class_name('on');
+                b._icon.opacity = on ? 255 : 120;
+            } catch (_e) {}
+        };
+        this._sh(['nmcli', 'radio', 'wifi'], out => set('wifi', out.trim() === 'enabled'));
+        this._sh(['rfkill', 'list', 'bluetooth'], out => set('bt', /Soft blocked:\s*no/i.test(out)));
+        this._sh(['gsettings', 'get', 'org.gnome.desktop.notifications', 'show-banners'],
+            out => {
+                const shown = out.trim() === 'true';
+                const b = this._ctlToggles && this._ctlToggles.find(x => x._kind === 'dnd');
+                if (!b) return;
+                try {
+                    b._on = shown;
+                    if (shown) b.add_style_class_name('on'); else b.remove_style_class_name('on');
+                    b._label.set_text(shown ? 'Notifs' : 'Silence');
+                    b._icon.icon_name = shown ? 'notifications-symbolic' : 'notifications-disabled-symbolic';
+                    b._icon.opacity = 255;
+                } catch (_e) {}
+            });
     }
 
     // ================= MINUTEUR / POMODORO =================
@@ -1141,13 +1265,19 @@ export default class DynamicIslandV2 extends Extension {
         col.add_child(tabs);
         const time = new St.Label({style_class: 'di-focus-time', x_align: Clutter.ActorAlign.CENTER});
         col.add_child(time);
+        const track = new St.Widget({style_class: 'di-focus-track', x_align: Clutter.ActorAlign.CENTER});
+        track.set_size(FOCUS_BAR_W, 4);
+        const fill = new St.Widget({style_class: 'di-focus-fill'});
+        fill.set_size(0, 4);
+        track.add_child(fill);
+        col.add_child(track);
         const ctr = new St.BoxLayout({style_class: 'di-focus-ctr', x_align: Clutter.ActorAlign.CENTER});
         const play = this._mkBtn('media-playback-start-symbolic', '', () => this._pomoToggle(), 'di-cbtn di-cbtn-main');
         ctr.add_child(play);
         ctr.add_child(this._mkBtn('view-refresh-symbolic', '', () => this._pomoReset(), 'di-cbtn'));
         col.add_child(ctr);
         this._card.add_child(col);
-        this._fc = {time, play, fBtn, bBtn};
+        this._fc = {time, play, fBtn, bBtn, fill};
         this._updateFocusCard();
     }
 
@@ -1160,6 +1290,8 @@ export default class DynamicIslandV2 extends Extension {
         const ss = String(r % 60).padStart(2, '0');
         try {
             fc.time.set_text(`${mm}:${ss}`);
+            const full = this._pomoDur(this._pomo.mode) || 1;
+            fc.fill.set_width(Math.round(FOCUS_BAR_W * Math.min(1, 1 - r / full)));
             fc.play.child.icon_name = this._pomo.running ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic';
             fc.fBtn.remove_style_class_name('active');
             fc.bBtn.remove_style_class_name('active');
@@ -1168,43 +1300,135 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     // ================= TO-DO =================
+    _todoSet(list) {
+        this._settings.set_strv('todos', list);
+        this._expKey = null;
+        this._refresh(true);
+    }
+
     _todoToggle(i) {
         const list = this._settings.get_strv('todos');
         if (i < 0 || i >= list.length) return;
         const done = list[i].startsWith('1|');
         list[i] = (done ? '0|' : '1|') + list[i].slice(2);
-        this._settings.set_strv('todos', list);
-        this._expKey = null;
-        this._refresh(true);
+        this._todoSet(list);
+    }
+
+    _todoRemove(i) {
+        const list = this._settings.get_strv('todos');
+        if (i < 0 || i >= list.length) return;
+        list.splice(i, 1);
+        this._todoSet(list);
+    }
+
+    _todoAdd(text) {
+        text = String(text || '').replace(/\s+/g, ' ').trim();
+        if (!text) return;
+        const list = this._settings.get_strv('todos');
+        list.push(`0|${text}`);
+        this._todoSet(list);
+    }
+
+    // saisie au clavier : l'ilot prend le clavier le temps de taper (comme un menu du panneau)
+    _todoEditStart(entry) {
+        if (this._editing || !entry || !entry.get_stage()) return;
+        try {
+            this._editGrab = Main.pushModal(entry, {actionMode: Shell.ActionMode.POPUP});
+        } catch (_e) { this._editGrab = null; }
+        this._editing = true;
+        this._editEntry = entry;
+        global.stage.set_key_focus(entry);
+        entry.add_style_class_name('editing');
+        // un clic hors de l'ilot termine la saisie
+        this._editStageId = global.stage.connect('captured-event', (_s, e) => {
+            try {
+                if (e.type() !== Clutter.EventType.BUTTON_PRESS) return Clutter.EVENT_PROPAGATE;
+                const target = global.stage.get_event_actor ? global.stage.get_event_actor(e) : e.get_source();
+                if (!target || !this._island || !this._island.contains(target)) this._todoEditEnd();
+            } catch (_e) {}
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
+    _todoEditEnd() {
+        if (!this._editing) return;
+        this._editing = false;
+        if (this._editStageId) { global.stage.disconnect(this._editStageId); this._editStageId = 0; }
+        try { if (this._editGrab) Main.popModal(this._editGrab); } catch (_e) {}
+        this._editGrab = null;
+        try { if (this._editEntry && this._editEntry.get_stage()) { this._editEntry.remove_style_class_name('editing'); global.stage.set_key_focus(null); } } catch (_e) {}
+        this._editEntry = null;
+        if (!this._clickMode()) this._onHover();
     }
 
     _buildTodoCard() {
         const col = new St.BoxLayout({style_class: 'di-todo', ...VERT, x_expand: true});
         const list = this._settings.get_strv('todos');
         const done = list.filter(t => t.startsWith('1|')).length;
+
         const head = new St.BoxLayout({style_class: 'di-todo-head'});
-        head.add_child(new St.Label({text: 'À faire', style_class: 'di-sys-title', x_expand: true}));
-        head.add_child(new St.Label({text: `${done}/${list.length}`, style_class: 'di-todo-count'}));
+        head.add_child(new St.Label({text: 'À faire', style_class: 'di-sys-title', x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
+        head.add_child(new St.Label({text: list.length ? `${done}/${list.length}` : '', style_class: 'di-todo-count', y_align: Clutter.ActorAlign.CENTER}));
+        if (done > 0) {
+            const clr = this._mkBtn(null, 'Effacer terminées',
+                () => this._todoSet(this._settings.get_strv('todos').filter(t => !t.startsWith('1|'))), 'di-todo-clear');
+            head.add_child(clr);
+        }
         col.add_child(head);
+
         if (list.length === 0) {
-            col.add_child(new St.Label({text: 'Ajoute une tâche :  shadow todo add "…"', style_class: 'di-ctl-note'}));
+            col.add_child(new St.Label({text: 'Rien à faire. Ajoute une tâche ci-dessous.', style_class: 'di-ctl-note'}));
         } else {
-            const box = new St.BoxLayout({style_class: 'di-todo-list', ...VERT});
-            list.slice(0, 5).forEach((raw, i) => {
+            const box = new St.BoxLayout({style_class: 'di-todo-list', ...VERT, x_expand: true});
+            list.forEach((raw, i) => {
                 const isDone = raw.startsWith('1|');
-                const row = new St.Button({style_class: 'di-todo-row', x_expand: true, can_focus: false});
-                const inner = new St.BoxLayout({x_expand: true});
-                inner.add_child(new St.Label({text: isDone ? '✓' : '○',
-                    style_class: isDone ? 'di-todo-check done' : 'di-todo-check', y_align: Clutter.ActorAlign.CENTER}));
-                inner.add_child(new St.Label({text: this._clip(raw.slice(2), 32),
-                    style_class: isDone ? 'di-todo-text done' : 'di-todo-text', x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
-                row.set_child(inner);
-                row.connect('clicked', () => this._todoToggle(i));
+                const row = new St.BoxLayout({style_class: `di-todo-row${isDone ? ' done' : ''}`, x_expand: true, reactive: true, track_hover: true});
+                const check = new St.Button({style_class: `di-todo-check${isDone ? ' done' : ''}`, can_focus: false,
+                    child: new St.Icon({icon_name: isDone ? 'object-select-symbolic' : 'radio-symbolic', icon_size: 14})});
+                check.connect('clicked', () => this._todoToggle(i));
+                row.add_child(check);
+                const txt = new St.Label({text: raw.slice(2), style_class: `di-todo-text${isDone ? ' done' : ''}`, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+                try { txt.clutter_text.ellipsize = 3; } catch (_e) {}
+                row.add_child(txt);
+                const del = new St.Button({style_class: 'di-todo-del', can_focus: false,
+                    child: new St.Icon({icon_name: 'window-close-symbolic', icon_size: 12})});
+                del.connect('clicked', () => this._todoRemove(i));
+                row.add_child(del);
                 box.add_child(row);
             });
-            col.add_child(box);
+            const scroll = new St.ScrollView({style_class: 'di-todo-scroll', x_expand: true, overlay_scrollbars: true,
+                hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC});
+            if (scroll.set_child) scroll.set_child(box); else scroll.add_actor(box);
+            col.add_child(scroll);
         }
+
+        // ligne d'ajout : [  Nouvelle tache…  ] [+]
+        const addRow = new St.BoxLayout({style_class: 'di-todo-add', x_expand: true});
+        const entry = new St.Entry({style_class: 'di-todo-entry', hint_text: 'Nouvelle tâche…', can_focus: true, x_expand: true});
+        const submit = () => {
+            const text = entry.get_text();
+            this._todoEditEnd();
+            if (text.trim()) { this._todoRefocus = true; this._todoAdd(text); }
+        };
+        entry.clutter_text.connect('activate', submit);
+        entry.clutter_text.connect('key-press-event', (_a, e) => {
+            if (e.get_key_symbol() === Clutter.KEY_Escape) { entry.set_text(''); this._todoEditEnd(); return Clutter.EVENT_STOP; }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        entry.connect('button-press-event', () => { this._todoEditStart(entry); return Clutter.EVENT_PROPAGATE; });
+        addRow.add_child(entry);
+        const plus = this._mkBtn('list-add-symbolic', '', () => {
+            if (entry.get_text().trim()) submit(); else this._todoEditStart(entry);
+        }, 'di-todo-plus');
+        addRow.add_child(plus);
+        col.add_child(addRow);
+
         this._card.add_child(col);
+        // apres un ajout, on garde la saisie ouverte pour enchainer les taches
+        if (this._todoRefocus) {
+            this._todoRefocus = false;
+            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => { try { this._todoEditStart(entry); } catch (_e) {} return GLib.SOURCE_REMOVE; });
+        }
     }
 
     // ================= ETAGERE DE FICHIERS =================
@@ -1662,39 +1886,60 @@ export default class DynamicIslandV2 extends Extension {
 
     _buildClaudeCard() {
         const d = this._cc || {state: 'idle'};
+        const now = Date.now() / 1000;
+        const live = ['running', 'thinking', 'waiting'].includes(d.state);
+        const st = live && d.ts && now - d.ts > HALO_STALE_S ? 'idle' : d.state;
         const col = new St.BoxLayout({style_class: 'di-cc', ...VERT, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+
+        // en-tete : ✳ Claude Code ............ [● etat]
         const head = new St.BoxLayout({style_class: 'di-cc-head'});
-        head.add_child(new St.Label({text: '🤖 Claude Code', style_class: 'di-cc-title', x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
+        const glyph = new St.Label({text: '✳', style_class: 'di-cc-glyph', y_align: Clutter.ActorAlign.CENTER});
+        head.add_child(glyph);
+        head.add_child(new St.Label({text: 'Claude Code', style_class: 'di-cc-title', x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
         const stMap = {
-            thinking: ['réfléchit', 'cc-think'], running: ['en cours', 'cc-run'],
-            waiting: ['permission', 'cc-wait'], done: ['terminé', 'cc-done'],
-            idle: ['en veille', 'cc-idle'], ended: ['fermé', 'cc-idle'],
+            thinking: ['Réfléchit', 'cc-think'], running: ['Travaille', 'cc-run'],
+            waiting: ['Permission', 'cc-wait'], done: ['Terminé', 'cc-done'],
+            idle: ['En veille', 'cc-idle'], ended: ['Fermé', 'cc-idle'],
         };
-        const [stLabel, stCls] = stMap[d.state] || ['…', 'cc-idle'];
+        const [stLabel, stCls] = stMap[st] || ['…', 'cc-idle'];
         const badge = new St.BoxLayout({style_class: `di-cc-state ${stCls}`, y_align: Clutter.ActorAlign.CENTER});
         const dot = new St.Widget({style_class: 'di-cc-dot', y_align: Clutter.ActorAlign.CENTER});
-        dot.set_size(8, 8);
+        dot.set_size(7, 7);
         badge.add_child(dot);
         badge.add_child(new St.Label({text: stLabel, y_align: Clutter.ActorAlign.CENTER}));
         head.add_child(badge);
         col.add_child(head);
-        col.add_child(new St.Label({text: d.project ? `Projet · ${d.project}` : 'Aucune session active', style_class: 'di-cc-proj'}));
-        let action = '';
-        if (d.state === 'running' && d.tool) {
-            action = `▸ ${d.tool}${d.detail ? ' · ' + d.detail : ''}`;
-            if (d.added || d.removed) action += `   +${d.added} −${d.removed}`;
+
+        // projet · duree
+        let meta = d.project ? d.project : 'Aucune session active';
+        if (['running', 'thinking', 'waiting'].includes(st) && this._ccStart) meta += `  ·  ${this._dur(now - this._ccStart)}`;
+        col.add_child(new St.Label({text: meta, style_class: 'di-cc-proj'}));
+
+        // action en cours, dans une petite console
+        let tool = '', detail = '';
+        if (st === 'running' && d.tool) { tool = d.tool; detail = d.detail || ''; }
+        else if (st === 'thinking') { tool = 'Pense'; detail = d.prompt ? `« ${d.prompt} »` : ''; }
+        else if (st === 'waiting') { tool = 'Attend'; detail = d.msg || 'ta permission'; }
+        else if (st === 'done') { tool = 'Fini'; detail = 'tâche terminée'; }
+        if (tool) {
+            const box = new St.BoxLayout({style_class: 'di-cc-box', x_expand: true});
+            box.add_child(new St.Label({text: tool, style_class: `di-cc-tool ${stCls}`, y_align: Clutter.ActorAlign.CENTER}));
+            const det = new St.Label({text: detail, style_class: 'di-cc-detail', x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+            try { det.clutter_text.ellipsize = 3; } catch (_e) {}
+            box.add_child(det);
+            if (d.added || d.removed) {
+                box.add_child(new St.Label({text: `+${d.added || 0}`, style_class: 'di-cc-add', y_align: Clutter.ActorAlign.CENTER}));
+                box.add_child(new St.Label({text: `−${d.removed || 0}`, style_class: 'di-cc-del', y_align: Clutter.ActorAlign.CENTER}));
+            }
+            col.add_child(box);
         }
-        else if (d.state === 'thinking' && d.prompt) action = `« ${this._clip(d.prompt, 38)} »`;
-        else if (d.state === 'waiting') action = `⏳ ${this._clip(d.msg || 'en attente', 38)}`;
-        else if (d.state === 'done') action = '✓ tâche terminée';
-        if (action) col.add_child(new St.Label({text: action, style_class: 'di-cc-action'}));
         if (Array.isArray(d.tags) && d.tags.length) {
             const row = new St.BoxLayout({style_class: 'di-cc-tags'});
-            for (const t of d.tags) row.add_child(new St.Label({text: t, style_class: 'di-cc-tag'}));
+            for (const t of d.tags.slice(0, 5)) row.add_child(new St.Label({text: t, style_class: 'di-cc-tag'}));
             col.add_child(row);
         }
         this._card.add_child(col);
-        if (['running', 'thinking', 'waiting'].includes(d.state)) this._ccPulse(dot);
+        if (['running', 'thinking', 'waiting'].includes(st)) this._ccPulse(dot);
     }
 
     // ================= SOUS-TITRES TRADUITS (overlay plein écran) =================
@@ -2123,6 +2368,17 @@ export default class DynamicIslandV2 extends Extension {
         } catch (_e) {}
     }
 
+    // sous-titre Claude propre : « Outil · cible » sans commande/chemin brut
+    _ccDetail(d) {
+        if (!d || !d.tool) return 'Travaille…';
+        let s = (d.detail || '').trim().replace(/^["']|["']$/g, '');
+        if (!s) return d.tool;
+        if (s.includes('/')) s = s.split('/').filter(Boolean).pop();       // chemin → fichier
+        else if (d.tool.toLowerCase() === 'bash') s = s.split(/\s+/)[0];   // commande → 1er mot
+        s = s.replace(/^["']|["']$/g, '');
+        return s && s.length <= 22 ? `${d.tool} · ${s}` : d.tool;
+    }
+
     _updateHomeCard() {
         const hc = this._hc;
         if (!hc || !hc.cc.btn.get_stage()) return;
@@ -2136,7 +2392,7 @@ export default class DynamicIslandV2 extends Extension {
             if (st === 'running' || st === 'thinking') {
                 grad = TILE.run; glow = true; spin = true;
                 big = this._dur(now - (this._ccStart || d.ts || now));
-                sub = st === 'thinking' ? 'Réfléchit…' : (d.tool ? `${d.tool}${d.detail ? ' · ' + d.detail : ''}` : 'Travaille…');
+                sub = st === 'thinking' ? 'Réfléchit…' : this._ccDetail(d);
             } else if (st === 'waiting') {
                 grad = TILE.wait; glow = true; big = 'À toi';
                 sub = d.msg || 'Permission demandée';
@@ -2274,10 +2530,16 @@ export default class DynamicIslandV2 extends Extension {
         top.add_child(eq);
         col.add_child(top);
 
-        const lyric = new St.Label({style_class: 'di-m-lyric', x_align: Clutter.ActorAlign.CENTER});
-        try { lyric.clutter_text.line_wrap = true; lyric.clutter_text.ellipsize = 0; } catch (_e) {}
-        lyric.hide();
-        col.add_child(lyric);
+        const lyBox = new St.BoxLayout({style_class: 'di-ly', ...VERT, x_expand: true});
+        const mkLine = cls => {
+            const l = new St.Label({style_class: `di-ly-line ${cls}`, x_align: Clutter.ActorAlign.CENTER});
+            try { l.clutter_text.ellipsize = 3; } catch (_e) {}
+            lyBox.add_child(l);
+            return l;
+        };
+        const lyPrev = mkLine('prev'), lyCur = mkLine('cur'), lyNext = mkLine('next');
+        lyBox.hide();
+        col.add_child(lyBox);
 
         const prog = new St.BoxLayout({style_class: 'di-prog-row'});
         const elapsed = new St.Label({style_class: 'di-time', y_align: Clutter.ActorAlign.CENTER});
@@ -2301,7 +2563,22 @@ export default class DynamicIslandV2 extends Extension {
 
         // rangee : [vide][ precedent / lecture / suivant ][ ... volume ]  (les deux cotes se partagent l'espace : les boutons restent centres)
         const row = new St.BoxLayout({style_class: 'di-ctr-row', x_expand: true});
-        row.add_child(new St.Widget({x_expand: true}));
+        // a gauche : bouton Paroles (afficher / masquer, au choix)
+        const left = new St.BoxLayout({x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        const lyOn = this._settings.get_boolean('lyrics');
+        // la cle de sol : allumee = paroles affichees, eteinte = masquees
+        const lyBtn = new St.Button({style_class: `di-ly-toggle${lyOn ? ' on' : ''}`, can_focus: false,
+            child: new St.Label({text: '𝄞', style_class: 'di-ly-clef', y_align: Clutter.ActorAlign.CENTER})});
+        lyBtn.connect('clicked', () => this._settings.set_boolean('lyrics', !this._settings.get_boolean('lyrics')));
+        left.add_child(lyBtn);
+        const sync = new St.BoxLayout({style_class: 'di-ly-sync', y_align: Clutter.ActorAlign.CENTER});
+        const earlier = this._mkBtn('go-previous-symbolic', '', () => this._lyShift(-0.5), 'di-ly-nudge');
+        const offL = new St.Label({style_class: 'di-ly-off', y_align: Clutter.ActorAlign.CENTER});
+        const later = this._mkBtn('go-next-symbolic', '', () => this._lyShift(0.5), 'di-ly-nudge');
+        sync.add_child(earlier); sync.add_child(offL); sync.add_child(later);
+        sync.hide();
+        left.add_child(sync);
+        row.add_child(left);
         const ctr = new St.BoxLayout({style_class: 'di-ctr', y_align: Clutter.ActorAlign.CENTER});
         ctr.add_child(this._mkBtn('media-skip-backward-symbolic', '', () => this._control('Previous'), 'di-cbtn'));
         const pp = this._mkBtn('media-playback-pause-symbolic', '', () => this._control('PlayPause'), 'di-cbtn di-cbtn-main');
@@ -2313,7 +2590,7 @@ export default class DynamicIslandV2 extends Extension {
         col.add_child(row);
 
         this._card.add_child(col);
-        this._mc = {bars, elapsed, remain, fill, pp, lyric, vol, accKey: null};
+        this._mc = {bars, elapsed, remain, fill, pp, lyBox, lyPrev, lyCur, lyNext, sync, offL, vol, accKey: null};
         this._applyArtAccent();
     }
 
@@ -2322,7 +2599,8 @@ export default class DynamicIslandV2 extends Extension {
         const box = new St.BoxLayout({style_class: 'di-vol', x_expand: true, reactive: true, track_hover: true,
             y_align: Clutter.ActorAlign.CENTER});
         box.add_child(new St.Widget({x_expand: true}));
-        const v = {box, slider: null, spk: null, drag: false, sync: false};
+        const v = {box, slider: null, spk: null, drag: false, sync: false, dead: false};
+        box.connect('destroy', () => { v.dead = true; });
         const spk = this._mkBtn('audio-volume-high-symbolic', '',
             () => this._sh(['wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', 'toggle'], () => this._volRead(v)), 'di-cbtn di-vol-btn');
         v.spk = spk;
@@ -2359,7 +2637,7 @@ export default class DynamicIslandV2 extends Extension {
         if (this._volHideId) GLib.source_remove(this._volHideId);
         this._volHideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 600, () => {
             this._volHideId = 0;
-            try { if (v.slider && !v.drag && !v.box.hover) v.slider.hide(); } catch (_e) {}
+            try { if (!v.dead && v.slider && !v.drag && !v.box.hover) v.slider.hide(); } catch (_e) {}
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -2367,7 +2645,7 @@ export default class DynamicIslandV2 extends Extension {
     _volRead(v) {
         this._sh(['wpctl', 'get-volume', '@DEFAULT_AUDIO_SINK@'], out => {
             try {
-                if (!v.box.get_stage()) return;
+                if (v.dead || !v.box.get_stage()) return;
                 const m = out.match(/Volume:\s*([\d.]+)/);
                 const muted = /MUTED/.test(out);
                 if (m && v.slider && !v.drag) {
@@ -2412,13 +2690,17 @@ export default class DynamicIslandV2 extends Extension {
         mc.accKey = key;
         try {
             if (c) {
-                const lt = c.map(v => Math.round(v + (255 - v) * 0.3)).join(', ');
-                const lt2 = c.map(v => Math.round(v + (255 - v) * 0.55)).join(', ');
+                const v = this._vivid(c, 0.5);
+                const lt = v.map(x => Math.round(x + (255 - x) * 0.18)).join(', ');
+                const lt2 = c.map(x => Math.round(x + (255 - x) * 0.55)).join(', ');
                 mc.fill.set_style(`background-color: rgb(${lt});`);
-                mc.lyric.set_style(`color: rgb(${lt2});`);
+                mc.lyCur.set_style(`color: rgb(${lt2});`);
+                // halo colore derriere la pochette
+                if (mc.art) mc.art.set_style(`box-shadow: 0 2px 14px 0 rgba(${v.join(', ')}, 0.5);`);
             } else {
                 mc.fill.set_style(null);
-                mc.lyric.set_style(null);
+                mc.lyCur.set_style(null);
+                if (mc.art) mc.art.set_style(null);
             }
         } catch (_e) {}
     }
@@ -2547,11 +2829,7 @@ export default class DynamicIslandV2 extends Extension {
         try { mc.pp.child.icon_name = t.playing ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic'; } catch (_e) {}
         const len = t.length || 0;
         const pos = this._current ? Number(this._get(this._current, 'Position') || 0) : 0;
-        if (mc.lyric) {
-            const has = this._lyrics && this._lyrics.lines && this._lyrics.lines.length;
-            mc.lyric.visible = !!has;
-            if (has) { const cur = this._currentLyric(pos / 1e6); mc.lyric.set_text(cur || '♪'); }
-        }
+        this._lyricRender();
         if (len > 0) {
             const frac = Math.max(0, Math.min(1, pos / len));
             mc.fill.set_width(Math.round(frac * PROG_W));
@@ -2580,8 +2858,68 @@ export default class DynamicIslandV2 extends Extension {
         return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     }
 
+    // ================= ACTIVITÉS EN DIRECT (pastille repliée) =================
+    // Priorité : minuteur focus > scan arsenal > batterie en charge.
+    _activeActivity() {
+        try {
+            if (this._pomo && this._pomo.running && this._pomo.remaining > 0) {
+                const r = this._pomo.remaining;
+                const t = `${String(Math.floor(r / 60)).padStart(2, '0')}:${String(r % 60).padStart(2, '0')}`;
+                return {icon: 'alarm-symbolic', text: t, cls: this._pomo.mode === 'break' ? 'live-break' : 'live-focus'};
+            }
+            const a = this._arsenalActivity();
+            if (a) return a;
+            const bat = this._batteryCharging();
+            if (bat) return {icon: bat.icon, text: `${bat.pct}%`, cls: 'live-charge'};
+        } catch (_e) {}
+        return null;
+    }
+
+    _batteryCharging() {
+        try {
+            for (const b of ['BAT0', 'BAT1', 'BAT2']) {
+                const base = `/sys/class/power_supply/${b}`;
+                if (!GLib.file_test(`${base}/status`, GLib.FileTest.EXISTS)) continue;
+                const status = (this._read(`${base}/status`) || '').trim();
+                if (!/Charging/i.test(status)) continue;
+                const pct = Math.max(0, Math.min(100, parseInt((this._read(`${base}/capacity`) || '0').trim(), 10) || 0));
+                const icon = pct >= 80 ? 'battery-full-charging-symbolic'
+                    : pct >= 40 ? 'battery-good-charging-symbolic'
+                    : pct >= 15 ? 'battery-low-charging-symbolic' : 'battery-caution-charging-symbolic';
+                return {pct, icon};
+            }
+        } catch (_e) {}
+        return null;
+    }
+
+    // scan arsenal en cours : fichier texte ecrit par `shadow arsenal` (1re ligne = libelle)
+    _arsenalActivity() {
+        try {
+            const f = `${GLib.get_home_dir()}/.local/state/shadow-os/arsenal-activity`;
+            if (!GLib.file_test(f, GLib.FileTest.EXISTS)) return null;
+            const txt = (this._read(f) || '').trim().split('\n')[0].slice(0, 22);
+            if (!txt) return null;
+            return {icon: 'utilities-terminal-symbolic', text: txt, cls: 'live-arsenal'};
+        } catch (_e) { return null; }
+    }
+
     _renderIdle() {
         this._clock.set_text(GLib.DateTime.new_now_local().format('%H:%M'));
+        // une activite en direct prend toute la pastille (sinon contenu repos normal)
+        const act = this._activeActivity();
+        if (act) {
+            this._liveBox.set_style_class_name(`di-live ${act.cls}`);
+            this._liveIcon.icon_name = act.icon;
+            this._liveText.set_text(act.text);
+            this._liveBox.visible = true;
+            this._clock.visible = false; this._sep.visible = false;
+            this._wxBox.visible = false; this._quoteBox.visible = false;
+            this._mascotBox.visible = false; this._statsBox.visible = false;
+            this._updateBadge();
+            this._updateShelfBadge();
+            return;
+        }
+        this._liveBox.visible = false;
         const mode = this._mode();
         const q = mode === 'quotes', st = mode === 'stats', ma = mode === 'mascot';
         this._clock.visible = !st && !ma;
@@ -2663,27 +3001,112 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     // ================= PAROLES SYNCHRONISÉES (lrclib.net) =================
-    _fetchLyrics(title, artist, durSec) {
-        if (!this._soup || !title) return;
-        if (!this._settings.get_boolean('lyrics')) return;
-        const q = s => encodeURIComponent(s || '');
-        let url = `https://lrclib.net/api/get?track_name=${q(title)}&artist_name=${q(artist)}`;
-        if (durSec > 0) url += `&duration=${durSec}`;
-        const key = `${title}|${artist}`;
+    // titres YouTube / Spotify : on retire « (Official Video) », « [Lyrics] », « ft. … » et on
+    // separe « Artiste - Titre » quand l'artiste MPRIS est une chaine (« … - Topic », « …VEVO »)
+    _lyricQuery(title, artist) {
+        let t = String(title || ''), a = String(artist || '');
+        const noise = /\s*[([][^)\]]*(official|video|vid[ée]o|audio|lyrics?|paroles|clip|hd|4k|remaster(ed)?|visuali[sz]er|live|mv|track\s*\d+|prod\.?)[^)\]]*[)\]]/gi;
+        t = t.replace(noise, '').replace(/\s+(ft\.?|feat\.?)\s.*$/i, '').trim();
+        const norm = x => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const m = t.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+        // « Artiste - Titre » : artiste MPRIS absent, chaine (« - Topic », « VEVO ») ou repete dans le titre
+        if (m && (!a || / - Topic$/i.test(a) || /vevo$/i.test(a) || /official/i.test(a) || norm(m[1]) === norm(a) || norm(a).includes(norm(m[1])))) {
+            a = m[1].trim(); t = m[2].trim();
+        }
+        t = t.replace(/\s*[([][^)\]]*[)\]]\s*$/g, '').trim() || t;   // dernier crochet restant (« (Track12) »…)
+        a = a.replace(/ - Topic$/i, '').replace(/vevo$/i, '').split(/,|&| x /i)[0].trim();
+        return [t, a];
+    }
+
+    _lrcRequest(url, cb) {
         try {
             const msg = Soup.Message.new('GET', url);
             msg.get_request_headers().append('User-Agent', 'shadow-desktop dynamic-island (github.com/jordanwinner/shadow-desktop)');
             this._soup.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, this._cancel, (s, res) => {
+                let data = null;
                 try {
                     const bytes = s.send_and_read_finish(res);
-                    if (msg.get_status() !== 200) return;
-                    if (key !== this._lyricsFor) return;        // la piste a changé entre-temps
-                    const data = JSON.parse(new TextDecoder().decode(bytes.get_data()));
-                    this._lyrics = {key, lines: this._parseLrc(data.syncedLyrics)};
-                    if (this._state === 'exp' && this._viewName() === 'media') this._updateMediaCard();
+                    if (msg.get_status() === 200) data = JSON.parse(new TextDecoder().decode(bytes.get_data()));
                 } catch (_e) {}
+                try { cb(data); } catch (_e) {}
             });
-        } catch (_e) {}
+        } catch (_e) { cb(null); }
+    }
+
+    // Recherche en cascade : requete exacte, puis recherches de plus en plus larges.
+    // Chaque resultat est VALIDE (titre et artiste presents dans le titre brut du lecteur),
+    // ce qui permet d'interroger large sans afficher les paroles d'une autre chanson.
+    _fetchLyrics(title, artist, durSec) {
+        if (!this._soup || !title) return;
+        if (!this._settings.get_boolean('lyrics')) return;
+        const key = `${title}|${artist}`;
+        const [t, a] = this._lyricQuery(title, artist);
+        const q = s => encodeURIComponent(s || '');
+        const norm = x => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+            .replace(/[^a-z0-9]+/g, ' ').trim();
+        const hay = ` ${norm(`${title} ${artist} ${t} ${a}`)} `;
+        const valid = r => {
+            if (!r || !(r.syncedLyrics || r.plainLyrics)) return false;
+            const [rt] = this._lyricQuery(r.trackName || r.name || '', r.artistName || '');
+            const tn = norm(rt), an = norm(r.artistName).split(' ')[0];
+            return tn.length > 1 && hay.includes(` ${tn} `) && (!an || hay.includes(` ${an}`));
+        };
+        const score = r => (r.syncedLyrics ? 0 : 1000) + (durSec > 0 && r.duration ? Math.abs(r.duration - durSec) : 30);
+
+        // requetes candidates, de la plus precise a la plus large
+        const urls = [];
+        let get = `https://lrclib.net/api/get?track_name=${q(t)}&artist_name=${q(a)}`;
+        if (durSec > 0) get += `&duration=${durSec}`;
+        urls.push(get);
+        urls.push(`https://lrclib.net/api/search?track_name=${q(t)}&artist_name=${q(a)}`);
+        const raw = String(title).replace(/\s*[([][^)\]]*[)\]]/g, ' ');
+        const m = raw.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+        if (m) {
+            // « Artiste - Titre bla bla bla » : on essaie l'artiste + les premiers mots du titre
+            const words = m[2].trim().split(/\s+/);
+            for (const k of [words.length, 4, 3, 2, 1]) {
+                if (k > words.length) continue;
+                urls.push(`https://lrclib.net/api/search?q=${q(`${m[1].trim()} ${words.slice(0, k).join(' ')}`)}`);
+            }
+        }
+        urls.push(`https://lrclib.net/api/search?q=${q(`${a} ${t}`.trim())}`);
+        const uniq = [...new Set(urls)];
+
+        let plain = null;
+        const finish = rec => {
+            if (key !== this._lyricsFor || !rec) return;          // la piste a change entre-temps
+            let lines = this._parseLrc(rec.syncedLyrics);
+            const synced = lines.length > 0;
+            if (!synced && rec.plainLyrics && durSec > 0) {
+                const rawL = rec.plainLyrics.split('\n').map(s => s.trim()).filter(Boolean);
+                const span = durSec * 0.9;
+                lines = rawL.map((line, i) => ({t: durSec * 0.05 + span * i / rawL.length, line}));
+            }
+            if (!lines.length) return;
+            this._lyrics = {key, lines, synced, dur: Number(rec.duration) || 0};
+            if (!this._lyOffsets) this._lyOffsets = new Map();
+            if (!this._lyOffsets.has(key)) {
+                // clip video plus long que la version audio : l'ecart est presque toujours une intro
+                const extra = durSec > 0 && rec.duration ? durSec - rec.duration : 0;
+                this._lyOffsets.set(key, extra >= 3 && extra <= 45 ? Math.round(extra * 2) / 2 : 0);
+            }
+            this._lyIdx = -2;
+            this._expKey = null;
+            this._refresh(true);
+        };
+        const step = i => {
+            if (key !== this._lyricsFor) return;
+            if (i >= uniq.length) { finish(plain); return; }
+            this._lrcRequest(uniq[i], data => {
+                const list = (Array.isArray(data) ? data : (data ? [data] : [])).filter(valid);
+                list.sort((x, y) => score(x) - score(y));
+                const best = list[0];
+                if (best && best.syncedLyrics) { finish(best); return; }
+                if (best && !plain) plain = best;
+                step(i + 1);
+            });
+        };
+        step(0);
     }
 
     _parseLrc(lrc) {
@@ -2703,12 +3126,93 @@ export default class DynamicIslandV2 extends Extension {
         return out;
     }
 
-    _currentLyric(posSec) {
+    // position extrapolee entre deux lectures MPRIS (une par seconde) : paroles au 1/10 s
+    _posNow() {
+        if (this._posBase == null) return 0;
+        let p = this._posBase;
+        if (this._track && this._track.playing && this._posAt) p += GLib.get_monotonic_time() - this._posAt;
+        return Math.max(0, p) / 1e6;
+    }
+
+    _lyricIndex(posSec) {
         const L = this._lyrics && this._lyrics.lines;
-        if (!L || !L.length) return null;
-        let cur = '';
-        for (const e of L) { if (e.t <= posSec + 0.25) cur = e.line; else break; }
-        return cur;
+        if (!L || !L.length) return -1;
+        let idx = -1;
+        const t = posSec - this._lyOffset() + 0.3;
+        for (let i = 0; i < L.length; i++) { if (L[i].t <= t) idx = i; else break; }
+        return idx;
+    }
+
+    _lyOffset() {
+        const k = this._lyrics && this._lyrics.key;
+        return (k && this._lyOffsets && this._lyOffsets.get(k)) || 0;
+    }
+
+    // reglage fin : les paroles en avance -> on les retarde, en retard -> on les avance
+    _lyShift(delta) {
+        const k = this._lyrics && this._lyrics.key;
+        if (!k) return;
+        if (!this._lyOffsets) this._lyOffsets = new Map();
+        const v = Math.round(((this._lyOffsets.get(k) || 0) + delta) * 2) / 2;
+        this._lyOffsets.set(k, Math.max(-60, Math.min(60, v)));
+        this._lyIdx = -2;
+        this._lyricRender(true);
+    }
+
+    _currentLyric(posSec) {
+        const i = this._lyricIndex(posSec);
+        return i >= 0 ? this._lyrics.lines[i].line : null;
+    }
+
+    _hasLyrics() {
+        return !!(this._isMedia && this._settings && this._settings.get_boolean('lyrics') &&
+            this._lyrics && this._lyrics.lines && this._lyrics.lines.length && this._lyrics.key === this._lyricsFor);
+    }
+
+    // appele toutes les 140 ms : ne redessine que si la ligne change
+    _lyricTick() {
+        if (!this._hasLyrics()) return;
+        const idx = this._lyricIndex(this._posNow());
+        if (idx === this._lyIdx) return;
+        this._lyIdx = idx;
+        this._lyricRender(true);
+    }
+
+    _lyricRender(animate = false) {
+        const has = this._hasLyrics();
+        const L = has ? this._lyrics.lines : [];
+        const i = has ? this._lyricIndex(this._posNow()) : -1;
+        const line = k => (k >= 0 && k < L.length && L[k].line) ? L[k].line : '';
+        // pastille reduite : la ligne en cours remplace le titre
+        if (this._state === 'media' && this._mTitle) {
+            const cur = has ? (line(i) || '♪') : null;
+            const txt = cur ? this._clip(cur, 44) : this._clip((this._track || {}).title, 22);
+            if (this._mTitle.text !== txt) {
+                this._mTitle.set_text(txt);
+                if (cur) this._mTitle.add_style_class_name('lyric'); else this._mTitle.remove_style_class_name('lyric');
+                if (animate && cur) { this._mTitle.opacity = 60; this._mTitle.ease({opacity: 255, duration: 260, mode: Clutter.AnimationMode.EASE_OUT_QUAD}); }
+                this._fit();
+            }
+        }
+        // carte lecteur : ligne precedente / en cours / suivante
+        const mc = this._mc;
+        if (mc && mc.lyBox && mc.lyBox.get_stage()) {
+            mc.lyBox.visible = has;
+            if (mc.sync) {
+                mc.sync.visible = has;
+                const o = this._lyOffset();
+                mc.offL.set_text(o === 0 ? 'synchro' : `${o > 0 ? '+' : '−'}${Math.abs(o).toFixed(1)} s`);
+            }
+            if (has) {
+                mc.lyPrev.set_text(line(i - 1));
+                mc.lyCur.set_text(i >= 0 ? (line(i) || '♪') : '♪');
+                mc.lyNext.set_text(line(i + 1));
+                if (animate) {
+                    mc.lyBox.translation_y = 8; mc.lyBox.opacity = 120;
+                    mc.lyBox.ease({translation_y: 0, opacity: 255, duration: 280, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+                }
+            }
+        }
     }
 
     // ================= NOTIFICATIONS =================
@@ -2865,6 +3369,7 @@ export default class DynamicIslandV2 extends Extension {
     // ================= MEDIA (MPRIS) =================
     _animateEq() {
         if (!this._island) return;
+        this._lyricTick();
         let bars;
         if (this._state === 'media') bars = this._bars;
         else if (this._state === 'exp' && this._mc) bars = this._mc.bars;
@@ -2920,6 +3425,9 @@ export default class DynamicIslandV2 extends Extension {
                 length: Number(meta['mpris:length'] || 0), trackId: meta['mpris:trackid'] || null,
             };
             if (this._settings.get_boolean('art-colors')) this._artColorRequest(this._track.artUrl);
+            // position de lecture (base de l'extrapolation des paroles)
+            this._posBase = Number(this._get(chosen, 'Position') || 0);
+            this._posAt = GLib.get_monotonic_time();
             const mkey = `${this._track.title}|${this._track.artist}`;
             if (this._mediaKey !== mkey) {
                 if (this._mediaKey != null) this._markActivity('media');
@@ -2951,7 +3459,8 @@ export default class DynamicIslandV2 extends Extension {
 
     _renderMedia() {
         const t = this._track || {};
-        this._mTitle.set_text(this._clip(t.title, 22));
+        if (this._hasLyrics()) this._lyricRender();
+        else { this._mTitle.set_text(this._clip(t.title, 22)); this._mTitle.remove_style_class_name('lyric'); }
         this._setArt(this._art, t.artUrl);
         this._updateShelfBadge();
     }
