@@ -2983,7 +2983,7 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     // ================= ACTIVITÉS EN DIRECT (pastille repliée) =================
-    // Priorité : minuteur focus > scan arsenal > batterie en charge.
+    // Priorité : minuteur focus > scan arsenal > cible de mission > batterie en charge.
     _activeActivity() {
         try {
             if (this._pomo && this._pomo.running && this._pomo.remaining > 0) {
@@ -2993,6 +2993,8 @@ export default class DynamicIslandV2 extends Extension {
             }
             const a = this._arsenalActivity();
             if (a) return a;
+            const c = this._cibleActivity();
+            if (c) return c;
             const bat = this._batteryCharging();
             if (bat) return {icon: bat.icon, text: `${bat.pct}%`, cls: 'live-charge'};
         } catch (_e) {}
@@ -3014,6 +3016,17 @@ export default class DynamicIslandV2 extends Extension {
             }
         } catch (_e) {}
         return null;
+    }
+
+    // cible de la mission en cours (mode Pentest) : fichier JSON ecrit par `shadow cible`
+    _cibleActivity() {
+        try {
+            const f = `${GLib.get_user_state_dir()}/shadow-os/cible`;
+            if (!GLib.file_test(f, GLib.FileTest.EXISTS)) return null;
+            const c = JSON.parse(this._read(f) || '{}');
+            if (!c.cible) return null;
+            return {icon: 'find-location-symbolic', text: String(c.cible).slice(0, 24), cls: 'live-cible'};
+        } catch (_e) { return null; }
     }
 
     // scan arsenal en cours : fichier texte ecrit par `shadow arsenal` (1re ligne = libelle)
