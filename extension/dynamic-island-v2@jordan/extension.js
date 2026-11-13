@@ -29,7 +29,7 @@ const H_IDLE = 30, H_MEDIA = 34, H_NOTIF = 56;
 // aucun recalcul de mise en page, contrairement a une animation de « height »)
 const EQ_H = 18, EQ_MIN = 4 / 18;
 // taille de la carte deployee (survol) par vue
-const EXP_SIZE = {home: [492, 150], calendar: [492, 140], weather: [492, 124], media: [492, 160], system: [492, 132], controls: [492, 206], focus: [492, 170], todo: [492, 176], claude: [492, 146], shelf: [492, 170]};
+const EXP_SIZE = {home: [492, 150], calendar: [492, 140], weather: [492, 124], media: [492, 160], system: [492, 132], controls: [492, 206], focus: [492, 170], todo: [492, 176], claude: [492, 146], shelf: [492, 170], modes: [492, 128]};
 // barre de navigation sous la carte : [vue, icone symbolique | glyphe, libelle]
 const NAV = {
     home: ['go-home-symbolic', 'Accueil'], media: ['audio-x-generic-symbolic', 'Musique'],
@@ -37,6 +37,7 @@ const NAV = {
     system: ['computer-symbolic', 'Système'], controls: ['emblem-system-symbolic', 'Contrôles'],
     focus: ['alarm-symbolic', 'Focus'], todo: ['checkbox-checked-symbolic', 'À faire'],
     shelf: ['folder-symbolic', 'Étagère'], claude: ['✳', 'Claude'],
+    modes: ['weather-clear-night-symbolic', 'Modes'],
 };
 // tuiles de l'accueil : degrades [haut, bas] facon TwoCode
 const TILE = {
@@ -244,6 +245,7 @@ export default class DynamicIslandV2 extends Extension {
         });
         this._monId = Main.layoutManager.connect('monitors-changed', () => { this._reposition(); this._positionPanel(); this._keycastPosition(); this._subPosition(); });
 
+        this._modesInit();
         this._fetchWeather();
         this._tick();
         this._tickId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => { this._tick(); return GLib.SOURCE_CONTINUE; });
@@ -333,6 +335,7 @@ export default class DynamicIslandV2 extends Extension {
 
     disable() {
         if (this._seekedId) { try { this._bus.signal_unsubscribe(this._seekedId); } catch (_e) {} this._seekedId = 0; }
+        this._modesStop();
         if (this._mprisPropId) { try { this._bus.signal_unsubscribe(this._mprisPropId); } catch (_e) {} this._mprisPropId = 0; }
         if (this._mprisNameId) { try { this._bus.signal_unsubscribe(this._mprisNameId); } catch (_e) {} this._mprisNameId = 0; }
         if (this._scanSoonId) { GLib.source_remove(this._scanSoonId); this._scanSoonId = 0; }
@@ -881,6 +884,7 @@ export default class DynamicIslandV2 extends Extension {
 
     _views() {
         const base = ['calendar', 'weather', 'system', 'controls', 'focus', 'todo', 'shelf', 'claude'];
+        if (this._modes && this._modes.length) base.unshift('modes');   // juste apres l'accueil
         return this._isMedia ? ['home', 'media', ...base] : ['home', ...base];
     }
 
@@ -920,6 +924,7 @@ export default class DynamicIslandV2 extends Extension {
             : v === 'weather' ? `wx|${w ? w.stamp : 0}`
             : v === 'system' ? 'sys'
             : v === 'controls' ? 'ctl'
+            : v === 'modes' ? `modes|${this._modeActuel}`
             : v === 'focus' ? 'focus'
             : v === 'todo' ? `todo|${this._settings.get_strv('todos').join('¦')}`
             : v === 'shelf' ? `shelf|${this._shelf.join('¦')}`
@@ -942,6 +947,7 @@ export default class DynamicIslandV2 extends Extension {
             else if (v === 'weather') this._buildWeatherCard();
             else if (v === 'system') this._buildSystemCard();
             else if (v === 'controls') this._buildControlsCard();
+            else if (v === 'modes') this._buildModesCard();
             else if (v === 'focus') this._buildFocusCard();
             else if (v === 'todo') this._buildTodoCard();
             else if (v === 'shelf') this._buildShelfCard();
@@ -955,6 +961,90 @@ export default class DynamicIslandV2 extends Extension {
         if (v === 'system') this._updateSystemCard();
         if (v === 'controls') this._ctrlRefresh();
         if (v === 'focus') this._updateFocusCard();
+    }
+
+    // ================= MODES SHADOW =================
+    // Les Modes de Shadow (apps/modes : Quotidien, Pentest, Focus, Jeu, Nuit) pilotes depuis l'ilot.
+    // Definitions lues dans le dossier de l'appli (retrouve via le lien ~/.local/bin/shadow-modes),
+    // mode actif suivi dans ~/.local/state/shadow-os/modes/actuel.
+    _modesInit() {
+        this._modes = [];
+        this._modeActuel = 'quotidien';
+        try {
+            const lien = `${GLib.get_home_dir()}/.local/bin/shadow-modes`;
+            if (!GLib.file_test(lien, GLib.FileTest.IS_SYMLINK)) return;
+            const dossier = `${GLib.path_get_dirname(GLib.file_read_link(lien))}/definitions`;
+            const it = Gio.File.new_for_path(dossier).enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
+            let info;
+            while ((info = it.next_file(null))) {
+                const nom = info.get_name();
+                if (!nom.endsWith('.json')) continue;
+                try {
+                    const m = JSON.parse(this._read(`${dossier}/${nom}`));
+                    if (!m.id) m.id = nom.slice(0, -5);
+                    this._modes.push(m);
+                } catch (_e) {}
+            }
+            this._modes.sort((a, b) => (a.ordre ?? 99) - (b.ordre ?? 99));
+            this._modesCmd = lien;
+            const etat = `${GLib.get_user_state_dir()}/shadow-os/modes`;
+            GLib.mkdir_with_parents(etat, 0o755);
+            this._modeFichier = `${etat}/actuel`;
+            this._modeMon = Gio.File.new_for_path(etat).monitor_directory(Gio.FileMonitorFlags.NONE, null);
+            this._modeMonId = this._modeMon.connect('changed', () => this._modeLire());
+            this._modeLire();
+        } catch (_e) { this._modes = []; }
+    }
+
+    _modeLire() {
+        if (!this._modeFichier) return;
+        const id = String(this._read(this._modeFichier) || 'quotidien').trim() || 'quotidien';
+        if (id === this._modeActuel) return;
+        this._modeActuel = id;
+        if (this._island && this._expanded && this._viewName() === 'modes') { this._expKey = null; this._refresh(); }
+    }
+
+    _modesStop() {
+        try {
+            if (this._modeMon) {
+                if (this._modeMonId) this._modeMon.disconnect(this._modeMonId);
+                this._modeMon.cancel();
+            }
+        } catch (_e) {}
+        this._modeMon = null; this._modeMonId = 0; this._modes = []; this._modesCmd = null; this._modeFichier = null;
+    }
+
+    _modeActiver(id) {
+        if (!this._modesCmd || id === this._modeActuel) return;
+        // retour visuel immediat ; a la fin de la commande on relit l'etat reel (echec = retour a l'ancien)
+        this._sh([this._modesCmd, 'activer', id], () => { this._modeActuel = null; this._modeLire(); });
+        this._modeActuel = id;
+        this._expKey = null;
+        this._refresh();
+    }
+
+    _buildModesCard() {
+        if (!this._modes || !this._modes.length) {
+            this._card.add_child(new St.Label({text: 'Modes indisponibles', style_class: 'di-empty',
+                x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
+            return;
+        }
+        const row = new St.BoxLayout({style_class: 'di-modes', x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        for (const m of this._modes) {
+            const actif = m.id === this._modeActuel;
+            const [c1, c2] = m.couleurs || ['#7C6CFF', '#FF4D8D'];
+            const box = new St.BoxLayout({style_class: 'di-mode-in', ...VERT});
+            const ico = new St.Icon({icon_name: m.symbole || 'shadow-os-symbolic', icon_size: 22,
+                style_class: 'di-mode-ico', x_align: Clutter.ActorAlign.CENTER});
+            box.add_child(ico);
+            box.add_child(new St.Label({text: m.nom || m.id, style_class: 'di-mode-nom', x_align: Clutter.ActorAlign.CENTER}));
+            const btn = new St.Button({style_class: `di-mode${actif ? ' actif' : ''}`, child: box, x_expand: true, can_focus: true});
+            if (actif) btn.set_style(`background-gradient-direction: vertical; background-gradient-start: ${c1}; background-gradient-end: ${c2};`);
+            else ico.set_style(`color: ${c1};`);
+            btn.connect('clicked', () => { try { this._modeActiver(m.id); } catch (_e) {} });
+            row.add_child(btn);
+        }
+        this._card.add_child(row);
     }
 
     // ================= RESSOURCES =================

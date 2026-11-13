@@ -718,3 +718,17 @@
 /* — bascules du centre de contrôle (Wi-Fi / Bluetooth / Notifs) — */
 .di-ctl-toggle { spacing: 6px; }
 .di-ctl-toggle .di-pill-in { spacing: 7px; }
+
+/* ===== Vue Modes (Shadow) : cinq ambiances, celle en cours en dégradé ===== */
+.di-modes { spacing: 8px; padding: 2px 2px; }
+.di-mode {
+  border-radius: 16px; padding: 13px 2px 11px 2px;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  transition-duration: 160ms; }
+.di-mode:hover { background-color: rgba(255, 255, 255, 0.13); }
+.di-mode:active { background-color: rgba(255, 255, 255, 0.18); }
+.di-mode.actif { border-color: rgba(255, 255, 255, 0.26); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); }
+.di-mode-in { spacing: 7px; }
+.di-mode-nom { font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.82); }
+.di-mode.actif .di-mode-nom, .di-mode.actif .di-mode-ico { color: #ffffff; }
