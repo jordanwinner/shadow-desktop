@@ -722,6 +722,7 @@
 /* ===== Vue Modes (Shadow) : cinq ambiances, celle en cours en dégradé ===== */
 .di-modes { spacing: 8px; padding: 2px 2px; }
 .di-mode {
+  width: 78px;
   border-radius: 16px; padding: 13px 2px 11px 2px;
   background-color: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.07);
