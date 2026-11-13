@@ -25,6 +25,9 @@ const OBJ = '/org/mpris/MediaPlayer2';
 const PAD_X = 16;           // padding horizontal de la pastille (x2) + bordure
 const MAX_W = 560;
 const H_IDLE = 30, H_MEDIA = 34, H_NOTIF = 56;
+// egaliseur : barres de hauteur FIXE animees par scale_y (transformation pure,
+// aucun recalcul de mise en page, contrairement a une animation de « height »)
+const EQ_H = 18, EQ_MIN = 4 / 18;
 // taille de la carte deployee (survol) par vue
 const EXP_SIZE = {home: [492, 150], calendar: [492, 140], weather: [492, 124], media: [492, 160], system: [492, 132], controls: [492, 206], focus: [492, 170], todo: [492, 176], claude: [492, 146], shelf: [492, 170]};
 // barre de navigation sous la carte : [vue, icone symbolique | glyphe, libelle]
@@ -264,6 +267,25 @@ export default class DynamicIslandV2 extends Extension {
                     } catch (_e) {}
                 });
         } catch (_e) {}
+        // lecture / pause / changement de morceau / lecteur qui apparait ou disparait :
+        // le lecteur previent par signal -> scan asynchrone tout de suite
+        try {
+            this._mprisPropId = this._bus.signal_subscribe(null, 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
+                OBJ, PLAYER_IFACE, Gio.DBusSignalFlags.NONE, () => this._scanSoon());
+            this._mprisNameId = this._bus.signal_subscribe('org.freedesktop.DBus', 'org.freedesktop.DBus', 'NameOwnerChanged',
+                '/org/freedesktop/DBus', 'org.mpris.MediaPlayer2', Gio.DBusSignalFlags.MATCH_ARG0_NAMESPACE, () => this._scanSoon());
+        } catch (_e) {}
+        this._scanMpris();
+    }
+
+    // regroupe les rafales de signaux MPRIS en un seul scan
+    _scanSoon() {
+        if (!this._island || this._scanSoonId) return;
+        this._scanSoonId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 90, () => {
+            this._scanSoonId = 0;
+            this._scanMpris();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     // ================= DEVELOPPEMENT =================
@@ -311,6 +333,10 @@ export default class DynamicIslandV2 extends Extension {
 
     disable() {
         if (this._seekedId) { try { this._bus.signal_unsubscribe(this._seekedId); } catch (_e) {} this._seekedId = 0; }
+        if (this._mprisPropId) { try { this._bus.signal_unsubscribe(this._mprisPropId); } catch (_e) {} this._mprisPropId = 0; }
+        if (this._mprisNameId) { try { this._bus.signal_unsubscribe(this._mprisNameId); } catch (_e) {} this._mprisNameId = 0; }
+        if (this._scanSoonId) { GLib.source_remove(this._scanSoonId); this._scanSoonId = 0; }
+        this._scanBusy = false; this._scanAgain = false; this._mprisSig = null;
         this._todoEditEnd();
         this._devCssCleanup();
         this._haloCleanup();
@@ -404,7 +430,9 @@ export default class DynamicIslandV2 extends Extension {
         this._bars = [];
         for (let i = 0; i < 6; i++) {
             const b = new St.Widget({style_class: 'di-bar', y_align: Clutter.ActorAlign.CENTER});
-            b.set_size(3, 4);
+            b.set_size(3, EQ_H);
+            b.set_pivot_point(0.5, 0.5);
+            b.scale_y = EQ_MIN;
             this._eq.add_child(b);
             this._bars.push(b);
         }
@@ -2523,7 +2551,9 @@ export default class DynamicIslandV2 extends Extension {
         const bars = [];
         for (let i = 0; i < 6; i++) {
             const b = new St.Widget({style_class: 'di-bar', y_align: Clutter.ActorAlign.CENTER});
-            b.set_size(3, 4);
+            b.set_size(3, EQ_H);
+            b.set_pivot_point(0.5, 0.5);
+            b.scale_y = EQ_MIN;
             eq.add_child(b);
             bars.push(b);
         }
@@ -2828,7 +2858,7 @@ export default class DynamicIslandV2 extends Extension {
         this._applyArtAccent();
         try { mc.pp.child.icon_name = t.playing ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic'; } catch (_e) {}
         const len = t.length || 0;
-        const pos = this._current ? Number(this._get(this._current, 'Position') || 0) : 0;
+        const pos = this._current ? this._posNow() * 1e6 : 0;
         this._lyricRender();
         if (len > 0) {
             const frac = Math.max(0, Math.min(1, pos / len));
@@ -2845,11 +2875,15 @@ export default class DynamicIslandV2 extends Extension {
     _seek(frac) {
         const t = this._track || {};
         if (!this._current || !t.length || !t.trackId) return;
+        const target = Math.round(frac * t.length);
         try {
-            this._bus.call_sync(this._current, OBJ, PLAYER_IFACE, 'SetPosition',
-                new GLib.Variant('(ox)', [t.trackId, Math.round(frac * t.length)]),
-                null, Gio.DBusCallFlags.NONE, 500, null);
+            this._bus.call(this._current, OBJ, PLAYER_IFACE, 'SetPosition',
+                new GLib.Variant('(ox)', [t.trackId, target]),
+                null, Gio.DBusCallFlags.NONE, 800, null,
+                (b, r) => { try { b.call_finish(r); } catch (_e) {} if (this._island) this._scanSoon(); });
         } catch (_e) {}
+        // retour visuel immediat, le lecteur confirmera par « Seeked »
+        this._posBase = target; this._posAt = GLib.get_monotonic_time(); this._lyIdx = -2;
         this._updateMediaCard();
     }
 
@@ -3374,34 +3408,36 @@ export default class DynamicIslandV2 extends Extension {
         if (this._state === 'media') bars = this._bars;
         else if (this._state === 'exp' && this._mc) bars = this._mc.bars;
         else return;
-        for (const b of bars) {
-            const h = this._track.playing ? 4 + Math.floor(Math.random() * 14) : 4;
-            b.ease({height: h, duration: 130, mode: Clutter.AnimationMode.EASE_IN_OUT_SINE});
+        if (!bars || !bars.length) return;
+        // en pause : les barres se posent UNE fois, puis plus aucun redessin
+        if (!(this._track && this._track.playing)) {
+            if (bars._rest) return;
+            bars._rest = true;
+            for (const b of bars) b.ease({scale_y: EQ_MIN, duration: 280, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+            return;
+        }
+        bars._rest = false;
+        // onde qui parcourt les barres + alea : vivant, mais coherent d'une barre a l'autre
+        this._eqPhase = ((this._eqPhase || 0) + 0.6) % (Math.PI * 2);
+        for (let i = 0; i < bars.length; i++) {
+            const wave = 0.5 + 0.5 * Math.sin(this._eqPhase + i * 1.1);
+            const lvl = EQ_MIN + (1 - EQ_MIN) * Math.min(1, 0.4 * wave + 0.7 * Math.random());
+            bars[i].ease({scale_y: lvl, duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
         }
     }
 
-    _players() {
-        try {
-            const res = this._bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
-                'org.freedesktop.DBus', 'ListNames', null,
-                new GLib.VariantType('(as)'), Gio.DBusCallFlags.NONE, 500, null);
-            return res.recursiveUnpack()[0].filter(n => n.startsWith(MPRIS_PREFIX));
-        } catch (_e) { return []; }
-    }
-
-    _get(bus, prop) {
-        try {
-            const res = this._bus.call_sync(bus, OBJ, 'org.freedesktop.DBus.Properties', 'Get',
-                new GLib.Variant('(ss)', [PLAYER_IFACE, prop]),
-                new GLib.VariantType('(v)'), Gio.DBusCallFlags.NONE, 500, null);
-            return res.recursiveUnpack()[0];
-        } catch (_e) { return null; }
-    }
-
+    // action sur le lecteur : asynchrone, avec retour visuel immediat
     _control(method) {
-        if (!this._current) return;
-        try { this._bus.call_sync(this._current, OBJ, PLAYER_IFACE, method, null, null, Gio.DBusCallFlags.NONE, 500, null); } catch (_e) {}
-        this._scanMpris();
+        if (!this._current || !this._bus) return;
+        try {
+            this._bus.call(this._current, OBJ, PLAYER_IFACE, method, null, null, Gio.DBusCallFlags.NONE, 800, null,
+                (b, r) => { try { b.call_finish(r); } catch (_e) {} if (this._island) this._scanSoon(); });
+        } catch (_e) {}
+        if (method === 'PlayPause' && this._track && this._isMedia) {
+            const us = this._posNow() * 1e6;
+            this._track.playing = !this._track.playing;
+            this._posBase = us; this._posAt = GLib.get_monotonic_time();
+        }
         this._refresh();
     }
 
@@ -3409,26 +3445,58 @@ export default class DynamicIslandV2 extends Extension {
         if (!this._island) return;
         if (this._settings && this._settings.get_boolean('island-approvals') && (this._heartTick++ % 5) === 0) this._touchFlag();
         if (this._flashId) return;
-        // Le scan MPRIS fait des appels D-Bus SYNCHRONES (bloquants). On ne les
-        // lance PAS pendant le survol / l'expansion / le panneau (sinon saccades
-        // au moment ou l'utilisateur choisit), et on les espace (1 tick sur 2)
-        // au repos. _control() force un scan immediat apres une action media.
-        const busy = this._island.hover || this._expanded || this._panelOpen || (this._menu && this._menu.isOpen);
-        this._mprisDiv = ((this._mprisDiv | 0) + 1) & 1;
-        if (!busy && this._mprisDiv === 0) this._scanMpris();
+        // MPRIS : les changements arrivent par signaux D-Bus (_scanSoon). Ce scan
+        // periodique, asynchrone donc non bloquant, ne sert que de filet de securite
+        // et recale la position de lecture.
+        this._mprisDiv = ((this._mprisDiv | 0) + 1) % 5;
+        if (this._mprisDiv === 0) this._scanMpris();
         this._checkIdleHide();
         this._refresh();
         this._maybeBlink();
     }
 
-    // scan MPRIS (synchrone) : met a jour _current / _isMedia / _track
+    // scan MPRIS ASYNCHRONE : ne bloque jamais le shell. Un seul scan a la fois ;
+    // une demande arrivee entre-temps en relance un des la fin.
     _scanMpris() {
-        let chosen = null, meta = null, playing = false;
-        for (const name of this._players()) {
-            const st = this._get(name, 'PlaybackStatus');
-            const m = this._get(name, 'Metadata');
-            if (st === 'Playing') { chosen = name; meta = m; playing = true; break; }
-            if (!chosen && m && st === 'Paused') { chosen = name; meta = m; }
+        const bus = this._bus;
+        if (!bus || !this._island) return;
+        if (this._scanBusy) { this._scanAgain = true; return; }
+        this._scanBusy = true; this._scanAgain = false;
+        const done = list => {
+            this._scanBusy = false;
+            if (!this._island) return;
+            try { this._applyMpris(list); } catch (_e) {}
+            if (this._scanAgain) this._scanMpris();
+        };
+        try {
+            bus.call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'ListNames', null,
+                new GLib.VariantType('(as)'), Gio.DBusCallFlags.NONE, 800, null, (b, res) => {
+                    let names = [];
+                    try { names = b.call_finish(res).recursiveUnpack()[0].filter(n => n.startsWith(MPRIS_PREFIX)); } catch (_e) {}
+                    if (!names.length) { done([]); return; }
+                    const out = new Array(names.length).fill(null);
+                    let left = names.length;
+                    names.forEach((name, i) => {
+                        b.call(name, OBJ, 'org.freedesktop.DBus.Properties', 'GetAll',
+                            new GLib.Variant('(s)', [PLAYER_IFACE]), new GLib.VariantType('(a{sv})'),
+                            Gio.DBusCallFlags.NONE, 800, null, (b2, r2) => {
+                                try {
+                                    const p = b2.call_finish(r2).recursiveUnpack()[0];
+                                    out[i] = {name, st: p.PlaybackStatus, meta: p.Metadata, pos: p.Position};
+                                } catch (_e) {}
+                                if (--left === 0) done(out.filter(Boolean));
+                            });
+                    });
+                });
+        } catch (_e) { this._scanBusy = false; }
+    }
+
+    // applique le resultat d'un scan : met a jour _current / _isMedia / _track
+    _applyMpris(list) {
+        let chosen = null, meta = null, playing = false, pos = 0;
+        for (const p of list) {
+            if (p.st === 'Playing') { chosen = p.name; meta = p.meta; pos = p.pos; playing = true; break; }
+            if (!chosen && p.meta && p.st === 'Paused') { chosen = p.name; meta = p.meta; pos = p.pos; }
         }
         this._current = chosen;
         this._isMedia = !!(chosen && meta && meta['xesam:title']);
@@ -3441,7 +3509,7 @@ export default class DynamicIslandV2 extends Extension {
             };
             if (this._settings.get_boolean('art-colors')) this._artColorRequest(this._track.artUrl);
             // position de lecture (base de l'extrapolation des paroles)
-            this._posBase = Number(this._get(chosen, 'Position') || 0);
+            this._posBase = Number(pos || 0);
             this._posAt = GLib.get_monotonic_time();
             const mkey = `${this._track.title}|${this._track.artist}`;
             if (this._mediaKey !== mkey) {
@@ -3456,6 +3524,10 @@ export default class DynamicIslandV2 extends Extension {
             }
             if (playing) this._wake();
         }
+        // l'affichage ne se refait que si quelque chose a reellement change
+        const t = this._track || {};
+        const sig = this._isMedia ? `${chosen}|${playing}|${t.title}|${t.artist}|${t.artUrl}|${t.length}` : '-';
+        if (sig !== this._mprisSig) { this._mprisSig = sig; this._refresh(); }
     }
 
     _maybeBlink() {
