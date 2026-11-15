@@ -476,11 +476,6 @@ export default class DynamicIslandV2 extends Extension {
             if (btn === 2) { this._toggleIdleMode(); return Clutter.EVENT_STOP; }
             // ilot ouvert : le clic appartient aux tuiles / boutons / barre de navigation
             if (this._expanded) return Clutter.EVENT_PROPAGATE;
-            // ilot ferme sur une activite qui a sa propre action (mises a jour) : on la lance
-            if (btn === 1 && this._state === 'idle') {
-                const act = this._activeActivity();
-                if (act && act.action) { act.action(); return Clutter.EVENT_STOP; }
-            }
             // ilot ferme : un clic l'ouvre (les notifications s'ouvrent seulement via la cloche)
             this._setExpanded(true, true);
             return Clutter.EVENT_STOP;
@@ -2470,7 +2465,11 @@ export default class DynamicIslandV2 extends Extension {
             style_class: 'di-tile-glyph', y_align: Clutter.ActorAlign.CENTER});
         mj.head.add_child(mjIco);
         mj.btn.connect('clicked', () => {
-            if (!this._majActivity(true)) this._sh([`${GLib.get_home_dir()}/.local/bin/shadow-maj`, 'fenetre']);
+            // un seul terminal : clics repetes ignores 5 s (le temps que « shadow maj » demarre)
+            const t = GLib.get_monotonic_time();
+            if (this._majActivity(true) || t - (this._majLance || 0) < 5e6) return;
+            this._majLance = t;
+            this._sh([`${GLib.get_home_dir()}/.local/bin/shadow-maj`, 'fenetre']);
         });
         mj.btn.visible = false;
 
@@ -2585,8 +2584,7 @@ export default class DynamicIslandV2 extends Extension {
                 // temps ecoule depuis le debut de « shadow maj » (date ISO dans le fichier)
                 let depuis = 0;
                 try {
-                    const iso = (this._read(`${GLib.get_user_state_dir()}/shadow-os/maj-en-cours`) || '').trim();
-                    const d = GLib.DateTime.new_from_iso8601(iso, null);
+                    const d = GLib.DateTime.new_from_iso8601(enCours.depuis || '', null);
                     if (d) depuis = now - d.to_unix();
                 } catch (_e) {}
                 hc.mj.big.set_text(this._dur(depuis));
@@ -3079,13 +3077,17 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     // mises a jour de Shadow : fichiers ecrits par `shadow maj veille` (attente, JSON) et
-    // `shadow maj` (en cours). Toucher la pastille d'attente ouvre un terminal qui lance la mise a jour.
+    // `shadow maj` (en cours). La tuile « Mises a jour » de l'accueil lance la mise a jour.
     _majActivity(enCours) {
         try {
             const dir = `${GLib.get_user_state_dir()}/shadow-os`;
             if (enCours) {
-                if (!GLib.file_test(`${dir}/maj-en-cours`, GLib.FileTest.EXISTS)) return null;
-                return {icon: 'emblem-synchronizing-symbolic', text: 'Mise à jour…', cls: 'live-maj-cours'};
+                // « PID date » : un processus disparu (PC éteint, plantage) ne compte plus
+                const f = `${dir}/maj-en-cours`;
+                if (!GLib.file_test(f, GLib.FileTest.EXISTS)) return null;
+                const [pid, iso] = (this._read(f) || '').trim().split(/\s+/);
+                if (!/^\d+$/.test(pid || '') || !GLib.file_test(`/proc/${pid}`, GLib.FileTest.EXISTS)) return null;
+                return {icon: 'emblem-synchronizing-symbolic', text: 'Mise à jour…', cls: 'live-maj-cours', depuis: iso};
             }
             const f = `${dir}/maj-attente`;
             if (!GLib.file_test(f, GLib.FileTest.EXISTS)) return null;
@@ -3095,7 +3097,6 @@ export default class DynamicIslandV2 extends Extension {
                 icon: 'software-update-available-symbolic',
                 text: n === 1 ? '1 mise à jour' : `${n} mises à jour`,
                 cls: 'live-maj',
-                action: () => this._sh([`${GLib.get_home_dir()}/.local/bin/shadow-maj`, 'fenetre']),
             };
         } catch (_e) { return null; }
     }
