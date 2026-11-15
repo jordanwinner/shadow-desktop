@@ -735,3 +735,8 @@
 .di-mode.actif .di-mode-nom, .di-mode.actif .di-mode-ico { color: #ffffff; }
 .di-live.live-cible .di-live-dot  { background-color: #FF2D55; box-shadow: 0 0 8px 1px rgba(255, 45, 85, 0.9); }
 .di-live.live-cible .di-live-icon { color: #FF7A8F; }
+/* mises à jour de Shadow : en attente (violet Éclipse, touchable), en cours (aura) */
+.di-live.live-maj .di-live-dot       { background-color: #7C6CFF; box-shadow: 0 0 8px 1px rgba(124, 108, 255, 0.95); }
+.di-live.live-maj .di-live-icon      { color: #B7A9FF; }
+.di-live.live-maj-cours .di-live-dot { background-color: #D9D2FF; box-shadow: 0 0 10px 2px rgba(217, 210, 255, 0.85); }
+.di-live.live-maj-cours .di-live-icon{ color: #D9D2FF; }

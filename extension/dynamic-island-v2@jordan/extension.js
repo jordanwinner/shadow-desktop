@@ -23,7 +23,7 @@ const PLAYER_IFACE = 'org.mpris.MediaPlayer2.Player';
 const OBJ = '/org/mpris/MediaPlayer2';
 
 const PAD_X = 16;           // padding horizontal de la pastille (x2) + bordure
-const MAX_W = 560;
+const MAX_W = 640;
 const H_IDLE = 30, H_MEDIA = 34, H_NOTIF = 56;
 // egaliseur : barres de hauteur FIXE animees par scale_y (transformation pure,
 // aucun recalcul de mise en page, contrairement a une animation de « height »)
@@ -49,6 +49,8 @@ const TILE = {
     music: [[220, 40, 90], [70, 12, 36]],
     focus: [[150, 70, 240], [52, 20, 104]],
     focusRun: [[200, 80, 240], [80, 20, 120]],
+    maj: [[124, 108, 255], [34, 28, 92]],         // violet Éclipse, plus bleu que Focus
+    majRun: [[150, 135, 255], [52, 42, 140]],
 };
 
 // ressources : [cle, etiquette, couleur]
@@ -474,6 +476,11 @@ export default class DynamicIslandV2 extends Extension {
             if (btn === 2) { this._toggleIdleMode(); return Clutter.EVENT_STOP; }
             // ilot ouvert : le clic appartient aux tuiles / boutons / barre de navigation
             if (this._expanded) return Clutter.EVENT_PROPAGATE;
+            // ilot ferme sur une activite qui a sa propre action (mises a jour) : on la lance
+            if (btn === 1 && this._state === 'idle') {
+                const act = this._activeActivity();
+                if (act && act.action) { act.action(); return Clutter.EVENT_STOP; }
+            }
             // ilot ferme : un clic l'ouvre (les notifications s'ouvrent seulement via la cloche)
             this._setExpanded(true, true);
             return Clutter.EVENT_STOP;
@@ -824,6 +831,8 @@ export default class DynamicIslandV2 extends Extension {
         let w, h;
         if (this._state === 'exp') {
             [w, h] = EXP_SIZE[this._viewName()];
+            // accueil a quatre tuiles (mises a jour presentes) : plus large, pour ne rien tronquer
+            if (this._viewName() === 'home' && this._hc && this._hc.mj.btn.visible) w = 616;
             // la carte média s'agrandit quand des paroles synchronisées sont dispo
             if (this._viewName() === 'media' && this._hasLyrics()) h += 62;
             h += DOTS_H;
@@ -2455,9 +2464,19 @@ export default class DynamicIslandV2 extends Extension {
         const foAct = this._tileAction(fo, 'media-playback-start-symbolic', () => this._pomoToggle());
         fo.btn.connect('clicked', () => this._pomoToggle());
 
-        for (const t of [cc, mu, fo]) row.add_child(t.btn);
+        // mises a jour de Shadow : tuile presente seulement quand il y a quelque chose a installer
+        const mj = this._mkTile('Mises à jour');
+        const mjIco = new St.Icon({icon_name: 'software-update-available-symbolic', icon_size: 15,
+            style_class: 'di-tile-glyph', y_align: Clutter.ActorAlign.CENTER});
+        mj.head.add_child(mjIco);
+        mj.btn.connect('clicked', () => {
+            if (!this._majActivity(true)) this._sh([`${GLib.get_home_dir()}/.local/bin/shadow-maj`, 'fenetre']);
+        });
+        mj.btn.visible = false;
+
+        for (const t of [cc, mu, fo, mj]) row.add_child(t.btn);
         this._card.add_child(row);
-        this._hc = {cc, glyph, mu, art, muAct, fo, foAct, artUrl: undefined, spinning: false};
+        this._hc = {cc, glyph, mu, art, muAct, fo, foAct, mj, mjIco, artUrl: undefined, spinning: false};
         this._updateHomeCard();
     }
 
@@ -2555,6 +2574,31 @@ export default class DynamicIslandV2 extends Extension {
             hc.fo.big.set_text(`${String(Math.floor(r / 60)).padStart(2, '0')}:${String(r % 60).padStart(2, '0')}`);
             hc.fo.sub.set_text(p.running ? `${Math.ceil(r / 60)} min restantes` : (r >= full ? 'Prêt à démarrer' : 'En pause'));
             hc.foAct.child.icon_name = p.running ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic';
+
+            // --- mises a jour : nombre en attente, ou « en cours » pendant shadow maj
+            const enCours = this._majActivity(true);
+            const attente = enCours ? null : this._majActivity(false);
+            const visible = !!(enCours || attente);
+            if (hc.mj.btn.visible !== visible) { hc.mj.btn.visible = visible; this._fit(); }
+            if (enCours) {
+                this._tileLook(hc.mj, TILE.majRun, true);
+                // temps ecoule depuis le debut de « shadow maj » (date ISO dans le fichier)
+                let depuis = 0;
+                try {
+                    const iso = (this._read(`${GLib.get_user_state_dir()}/shadow-os/maj-en-cours`) || '').trim();
+                    const d = GLib.DateTime.new_from_iso8601(iso, null);
+                    if (d) depuis = now - d.to_unix();
+                } catch (_e) {}
+                hc.mj.big.set_text(this._dur(depuis));
+                hc.mj.sub.set_text('Installation…');
+                hc.mjIco.icon_name = 'emblem-synchronizing-symbolic';
+            } else if (attente) {
+                const n = parseInt(attente.text, 10) || 0;
+                this._tileLook(hc.mj, TILE.maj, true);
+                hc.mj.big.set_text(String(n));
+                hc.mj.sub.set_text('Tout installer');
+                hc.mjIco.icon_name = 'software-update-available-symbolic';
+            }
         } catch (_e) {}
     }
 
@@ -2983,7 +3027,8 @@ export default class DynamicIslandV2 extends Extension {
     }
 
     // ================= ACTIVITÉS EN DIRECT (pastille repliée) =================
-    // Priorité : minuteur focus > scan arsenal > cible de mission > batterie en charge.
+    // Priorité : minuteur focus > scan arsenal > mise à jour en cours > cible de mission
+    //            > mises à jour en attente > batterie en charge.
     _activeActivity() {
         try {
             if (this._pomo && this._pomo.running && this._pomo.remaining > 0) {
@@ -2993,8 +3038,12 @@ export default class DynamicIslandV2 extends Extension {
             }
             const a = this._arsenalActivity();
             if (a) return a;
+            const enCours = this._majActivity(true);
+            if (enCours) return enCours;
             const c = this._cibleActivity();
             if (c) return c;
+            const maj = this._majActivity(false);
+            if (maj) return maj;
             const bat = this._batteryCharging();
             if (bat) return {icon: bat.icon, text: `${bat.pct}%`, cls: 'live-charge'};
         } catch (_e) {}
@@ -3026,6 +3075,28 @@ export default class DynamicIslandV2 extends Extension {
             const c = JSON.parse(this._read(f) || '{}');
             if (!c.cible) return null;
             return {icon: 'find-location-symbolic', text: String(c.cible).slice(0, 24), cls: 'live-cible'};
+        } catch (_e) { return null; }
+    }
+
+    // mises a jour de Shadow : fichiers ecrits par `shadow maj veille` (attente, JSON) et
+    // `shadow maj` (en cours). Toucher la pastille d'attente ouvre un terminal qui lance la mise a jour.
+    _majActivity(enCours) {
+        try {
+            const dir = `${GLib.get_user_state_dir()}/shadow-os`;
+            if (enCours) {
+                if (!GLib.file_test(`${dir}/maj-en-cours`, GLib.FileTest.EXISTS)) return null;
+                return {icon: 'emblem-synchronizing-symbolic', text: 'Mise à jour…', cls: 'live-maj-cours'};
+            }
+            const f = `${dir}/maj-attente`;
+            if (!GLib.file_test(f, GLib.FileTest.EXISTS)) return null;
+            const n = parseInt(JSON.parse(this._read(f) || '{}').total, 10) || 0;
+            if (n <= 0) return null;
+            return {
+                icon: 'software-update-available-symbolic',
+                text: n === 1 ? '1 mise à jour' : `${n} mises à jour`,
+                cls: 'live-maj',
+                action: () => this._sh([`${GLib.get_home_dir()}/.local/bin/shadow-maj`, 'fenetre']),
+            };
         } catch (_e) { return null; }
     }
 
